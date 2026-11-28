@@ -29,6 +29,13 @@ class ffami_mission_post_type {
             'supports' => array('title', 'editor', 'thumbnail'),
         );
 
+        /**
+         * Argumente des Post Types 'mission', z. B. für eine eigene Adresse:
+         * 'rewrite' => ['slug' => 'einsatz'], 'has_archive' => false.
+         * Nach einer Änderung die Permalinks neu speichern (wp rewrite flush).
+         */
+        $args = (array) apply_filters('ffami_mission_post_type_args', $args);
+
         register_post_type('mission', $args);
     }
 }

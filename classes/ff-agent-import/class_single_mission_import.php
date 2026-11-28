@@ -236,7 +236,16 @@ class ffami_single_mission_import {
         } else {
             // Permalink "YYYY-MM-DD-HH-MM_<Titel>" in Ortszeit, 24-Stunden-Format
             $alarm = $this->mission->alarm_ts > 0 ? $this->mission->alarm_ts : strtotime(get_gmt_from_date($this->mission->datetime) . ' UTC');
-            $post_arr['post_name'] = wp_date('Y-m-d-H-i', $alarm) . '_' . sanitize_title($this->mission->title);
+            $post_name = wp_date('Y-m-d-H-i', $alarm) . '_' . sanitize_title($this->mission->title);
+            /**
+             * Slug eines neuen Einsatzes. Vorgabe "YYYY-MM-DD-HH-MM_<Titel>"; wer das Stichwort
+             * nicht in der Adresse haben will, gibt z. B. nur den Zeitstempel zurück.
+             *
+             * @param string        $post_name Vorgabe.
+             * @param int           $alarm     Alarmzeit (Unix-Zeitstempel).
+             * @param ffami_mission $mission   Der Einsatz.
+             */
+            $post_arr['post_name'] = sanitize_title((string) apply_filters('ffami_mission_post_name', $post_name, $alarm, $this->mission));
         }
 
         $post_id = wp_insert_post($post_arr, true);
