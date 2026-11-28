@@ -39,6 +39,11 @@ class ffami_mission {
 
     public array $vehicles = [];
 
+    // Optionaler Verweis auf einen externen Bericht (Widget: externalInfoUrl/externalInfoLabel)
+    public string $external_url = '';
+
+    public string $external_label = '';
+
     public string $md5_hash;
 
     // Ergänzungen aus dem MP-Feuer-Export (leer, wenn nicht zugeordnet)
@@ -75,6 +80,7 @@ class ffami_mission {
         $this->set_vehicles($mission_data['vehicles'] ?? []); // fehlt im Widget bei Einsätzen ohne Fahrzeug
         $this->set_title($mission_data['title'], $mission_data['type'] ?? '');
         $this->set_raw_title($mission_data['title']);
+        $this->set_external_info($mission_data['externalInfoUrl'] ?? null, $mission_data['externalInfoLabel'] ?? null); // nur bei manchen Einsätzen vorhanden
 
         $this->set_md5_hash($mission_data);
     }
@@ -94,6 +100,7 @@ class ffami_mission {
         update_post_meta($this->post_id, 'ffami_mission_person_count', $this->person_count);
         update_post_meta($this->post_id, 'ffami_mission_type', $this->mission_type);
         update_post_meta($this->post_id, 'ffami_mission_vehicles', $this->vehicles);
+        $this->store_external_info();
         update_post_meta($this->post_id, 'ffami_mission_hash', $this->md5_hash); // legacy key actually used elsewhere
         update_post_meta($this->post_id, 'ffami_mission_md5_hash', $this->md5_hash); // key referenced by import logic
         $this->store_alarm_ts();
@@ -106,6 +113,25 @@ class ffami_mission {
     public function store_alarm_ts(): void {
         if ($this->alarm_ts > 0 && (int) get_post_meta($this->post_id, 'ffami_alarm_ts', true) !== $this->alarm_ts) {
             update_post_meta($this->post_id, 'ffami_alarm_ts', $this->alarm_ts);
+        }
+    }
+
+
+    /**
+     * Externen Verweis speichern; ohne gültige URL werden beide Metas gelöscht,
+     * ohne Anzeigetext nur das Label.
+     */
+    public function store_external_info(): void {
+        if ($this->external_url === '') {
+            delete_post_meta($this->post_id, 'ffami_mission_external_url');
+            delete_post_meta($this->post_id, 'ffami_mission_external_label');
+            return;
+        }
+        update_post_meta($this->post_id, 'ffami_mission_external_url', $this->external_url);
+        if ($this->external_label !== '') {
+            update_post_meta($this->post_id, 'ffami_mission_external_label', $this->external_label);
+        } else {
+            delete_post_meta($this->post_id, 'ffami_mission_external_label');
         }
     }
 
@@ -260,6 +286,25 @@ class ffami_mission {
         $this->mission_type = apply_filters('ffami_normalized_mission_type', $normalized_type, $raw_type, $this);
     }
 
+    /**
+     * Externen Verweis übernehmen: URL nur mit http:// oder https://, Label als reiner Text.
+     * Ohne gültige URL bleiben beide Werte leer.
+     */
+    public function set_external_info($url, $label): void {
+        $this->external_url = '';
+        $this->external_label = '';
+        $url = is_string($url) ? trim($url) : '';
+        if ($url === '' || !preg_match('#^https?://#i', $url)) {
+            return;
+        }
+        $clean = function_exists('esc_url_raw') ? esc_url_raw($url, ['http', 'https']) : (filter_var($url, FILTER_VALIDATE_URL) ?: '');
+        if (!is_string($clean) || $clean === '' || !preg_match('#^https?://#i', $clean)) {
+            return;
+        }
+        $this->external_url = $clean;
+        $this->external_label = is_string($label) ? trim(sanitize_text_field($label)) : '';
+    }
+
     public function set_raw_title($title): void {
         $base = $title ?? '';
         $this->raw_title = $this->expand_title_abbreviations($base);
@@ -395,6 +440,8 @@ class ffami_mission {
         $m->person_count = (int) get_post_meta($post_id, 'ffami_mission_person_count', true);
         $m->mission_type = (string) get_post_meta($post_id, 'ffami_mission_type', true);
         $m->vehicles = (array) get_post_meta($post_id, 'ffami_mission_vehicles', true);
+        $m->external_url = (string) get_post_meta($post_id, 'ffami_mission_external_url', true);
+        $m->external_label = (string) get_post_meta($post_id, 'ffami_mission_external_label', true);
         $m->md5_hash = (string) (get_post_meta($post_id, 'ffami_mission_md5_hash', true) ?: get_post_meta($post_id, 'ffami_mission_hash', true));
         $m->duration_minutes = (int) get_post_meta($post_id, 'ffami_mission_duration_minutes', true);
         if ($m->duration_minutes > 0) {

@@ -60,6 +60,12 @@ function wp_hash_password($p) { return password_hash($p, PASSWORD_DEFAULT); }
 function wp_check_password($p, $h) { return password_verify($p, $h); }
 function wp_kses($c, $allowed) { return $c; }
 function sanitize_text_field($s) { return trim(strip_tags((string) $s)); }
+function esc_url_raw($u, $protocols = null) {
+    $u = trim((string) $u);
+    $scheme = strtolower((string) parse_url($u, PHP_URL_SCHEME));
+    if (filter_var($u, FILTER_VALIDATE_URL) === false || ($protocols && !in_array($scheme, $protocols, true))) { return ''; }
+    return $u;
+}
 function sanitize_user($s, $strict = false) { return trim((string) $s); }
 function sanitize_key($s) { return preg_replace('/[^a-z0-9_\-]/', '', strtolower((string) $s)); }
 function sanitize_title($s) { return trim(preg_replace('/[^a-z0-9]+/', '-', strtolower((string) $s)), '-'); }

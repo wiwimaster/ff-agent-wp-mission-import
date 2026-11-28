@@ -8,6 +8,12 @@ Importiert Einsatzdaten von FF Agent nach WordPress.
 - **MP-Feuer-Export (Ergänzung):** Nimmt den MP-Feuer-Export aus FF-Agent an und reichert die Widget-Einsätze um
   strukturierte Felder an. Wo beide Quellen etwas liefern, gewinnt der präzisere oder umfangreichere Wert.
 
+Externer Bericht: Liefert das Widget zu einem Einsatz `externalInfoUrl` und `externalInfoLabel`, speichert der Import
+die Adresse in `ffami_mission_external_url` und den Anzeigetext in `ffami_mission_external_label`. Übernommen werden
+nur Adressen, die mit `http://` oder `https://` beginnen; der Anzeigetext wird als reiner Text ohne HTML gespeichert.
+Fehlt die Adresse, ist sie leer oder ungültig, werden beide Metas gelöscht. Da der Änderungs-Hash aus dem gesamten
+Widget-JSON entsteht, wird ein neuer oder geänderter Verweis beim nächsten Import übernommen.
+
 Voraussetzungen: PHP ≥ 8.1, Plugin „Action Scheduler“ (oder WooCommerce).
 
 ## MP-Feuer-Export
