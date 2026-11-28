@@ -121,6 +121,11 @@ function wp_insert_post($arr, $wp_error = false) {
     $GLOBALS['wp_stub']['posts'][$id] = $post;
     return $id;
 }
+function wp_update_post($arr, $wp_error = false) {
+    $id = (int) ($arr['ID'] ?? 0);
+    if (!$id || !isset($GLOBALS['wp_stub']['posts'][$id])) { return $wp_error ? new WP_Error('invalid_post', 'Stub-Fehler') : 0; }
+    return wp_insert_post($arr, $wp_error);
+}
 function get_post($id) { return $GLOBALS['wp_stub']['posts'][(int) $id] ?? null; }
 function get_post_field($f, $id) { $p = get_post($id); return $p ? $p->$f : ''; }
 function get_the_title($id) { return get_post_field('post_title', $id); }

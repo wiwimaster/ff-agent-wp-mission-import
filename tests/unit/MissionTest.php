@@ -45,7 +45,7 @@ class MissionTest extends MpfeuerTestCase {
         $this->assertSame('2026-09-26 01:21:14', $m->datetime);
         $this->assertSame(['Drohne', 'MZF'], $m->vehicles);     // umfangreicher als ['MZF']
         $this->assertSame(4, $m->person_count);                 // 4 > 3
-        $this->assertContains('Florian Oberpfaffenhofen 11/1', $m->units);
+        $this->assertCount(1, preg_grep('/^2× Fahrzeug \(Feuerwehr /u', $m->units));
     }
 
     public function test_from_post_behaelt_widget_werte_wenn_umfangreicher(): void {

@@ -67,28 +67,150 @@ class RecordTest extends MpfeuerTestCase {
         $this->assertSame(['Drohne'], $r->unknown_entries()['vehicles']);
     }
 
-    public function test_weitere_kraefte_feuerwehr_mit_name_andere_nur_typ(): void {
-        $c = fn($l) => ffami_mpfeuer_record::classify_unit($l)['label'];
-        $this->assertSame('Florian Oberpfaffenhofen 11/1', $c('Florian Oberpfaffenhofen 11/1'));
-        $this->assertSame('Rettungshunde-Fahrzeug (MHD)', $c('Johannes Dachau 51/59/1'));
-        $this->assertSame('ELW (MHD)', $c('Johannes Fürstenfeldbruck 11/10/1'));
-        $this->assertSame('Rettungshunde-Fahrzeug (ASB)', $c('Sama München 51/59/1'));
-        $this->assertSame('Rettungshunde-Fahrzeug (BRK)', $c('Rotkreuz München 51/59/1'));
-        $this->assertSame('RTW (BRK)', $c('Rotkreuz Musterort 71/1'));
-        $this->assertSame('NEF (MHD)', $c('Johannes Musterort 76/2'));
-        $this->assertSame('Fahrzeug (JUH)', $c('Akkon Oberbayern 3/7'));
-        $this->assertSame('Rettungshundestaffel (MHD)', $c('SEG Rettungshunde Dachau MHD'));
-        $this->assertSame('Rettungshundestaffel (ASB)', $c('Sama München Rettungshunde Mantrailer'));
-        $this->assertSame('Weitere Einheit', $c('Tetra RD_LL'));
+    private static function label(string $raw): string {
+        $u = ffami_mpfeuer_record::classify_unit($raw);
+        return in_array($u['kind'], ['unbekannt', 'verworfen'], true) ? $u['kind'] : $u['label'];
     }
 
-    public function test_weitere_kraefte_ohne_standort_in_der_anzeige(): void {
-        $labels = implode(' | ', $this->record()->unit_labels());
-        foreach (['Dachau', 'Fürstenfeldbruck', 'Landsberg', 'Starnberg', 'Tetra', 'SEG'] as $place) {
-            $this->assertStringNotContainsString($place, $labels);
+    private static function labels_of(array $bezeichnungen): array {
+        $data = ['Einsatz' => ['_id' => '00000000-0000-4000-8000-0000000000aa', 'Allgemein' => [],
+            'Sonstige_EK' => array_map(fn($b) => ['Bezeichnung' => $b], $bezeichnungen)]];
+        return ffami_mpfeuer_record::from_export($data)->unit_labels();
+    }
+
+    public function test_feuerwehr_funkrufnamen(): void {
+        $this->assertSame('Feuerwehr Musterdorf', self::label('Florian Musterdorf'));
+        $this->assertSame('Feuerwehr Musterdorf', self::label('Florian Musterdorf ()'));
+        $this->assertSame('Fahrzeug (Feuerwehr Musterdorf)', self::label('Florian Musterdorf 40/1'));
+        $this->assertSame('Fahrzeug (Feuerwehr Musterdorf)', self::label('Florian Musterdorf 40/1 (Rettungssatz, hydraulisch)'));
+        $this->assertSame('Fahrzeug (Feuerwehr Musterdorf)', self::label('Florian Musterdorf A-VSA'));
+        $this->assertSame('Fahrzeug (Feuerwehr Musterdorf)', self::label('Florian Musterdorf Anhänger, Verkehrssicherungs-'));
+        $this->assertSame('Fahrzeug (Feuerwehr Musterdorf)', self::label('Florian Musterdorf UAV+Wärmebildkamera'));
+        $this->assertSame('Feuerwehr Ober-Musterdorf', self::label('Florian Ober-Musterdorf'));
+        $this->assertSame('Fahrzeug (Feuerwehr Weil am Mustersee)', self::label('Florian Weil am Mustersee 11/1'));
+        $this->assertSame('unbekannt', self::label('Florian XYZ'));
+    }
+
+    public function test_kreisbrandinspektion(): void {
+        $this->assertSame('Kreisbrandinspektion Beispielstadt', self::label('Florian Beispielstadt Land 3/2'));
+        $this->assertSame('Kreisbrandinspektion Beispielstadt', self::label('Florian Beispielstadt Land Presseteam'));
+        $this->assertSame('Kreisbrandinspektion Beispielstadt', self::label('Florian Beispielstadt Land Presse-Infoalarm'));
+        $this->assertSame('Kreisbrandinspektion Beispielstadt', self::label('1.2.4 XY FL Beispielstadt-Land 2 ()'));
+        $this->assertSame('Kreisbrandinspektion Beispielstadt', self::label('Florian Beispielstadt Land 2 ()Kreis-/Stadtbrandrat (KBR, SBR) ()'));
+    }
+
+    public function test_rettungshunde_der_feuerwehr_und_freitexte(): void {
+        $this->assertSame('Rettungshundestaffel (Feuerwehr Musterdorf)', self::label('Florian Musterdorf Rettungshunde'));
+        $this->assertSame('Rettungshundestaffel (Feuerwehr Musterdorf)', self::label('Florian Musterdorf Rettungshunde Mantrailer'));
+        $this->assertSame('Rettungshundestaffel (Malteser)', self::label('SEG Rettungshunde Beispielstadt MHD'));
+        $this->assertSame('Rettungshundestaffel (Johanniter)', self::label('SEG Rettungshunde Beispielstadt JUH'));
+        $this->assertSame('Rettungshundestaffel (DLRG)', self::label('SEG Rettungshunde Beispielstadt DLRG'));
+        $this->assertSame('Rettungshundestaffel', self::label('Rettungshunde - Beispielstadt'));
+        $this->assertSame('Rettungshundestaffel (ASB)', self::label('Sama Beispielstadt 51/59/1'));
+        $this->assertSame('Drohne (Fachberater des Landkreises)', self::label('Fachberater Drohne Beispielstadt'));
+        $this->assertSame('Drohne (Wasserwacht)', self::label('Wasserwacht Musterdorf UAV+Wärmebildkamera'));
+    }
+
+    public function test_praefixe_und_kennzahlen(): void {
+        $this->assertSame('Rettungsdienst (BRK)', self::label('Rotkreuz Musterdorf 71/1'));
+        $this->assertSame('Rettungsdienst (Malteser)', self::label('Johannes Musterdorf 76/2'));
+        $this->assertSame('Wasserrettung (DLRG)', self::label('Pelikan Musterdorf 91/1'));
+        $this->assertSame('Wasserrettung (Wasserwacht)', self::label('Wasserwacht Musterdorf 99/1'));
+        $this->assertSame('THW', self::label('Heros Beispielstadt 42/71 Bagger'));
+        $this->assertSame('Rettungshubschrauber', self::label('Christoph 99'));
+        $this->assertSame('Polizei', self::label('Polizei Musterdorf'));
+        $this->assertSame('Bergwacht', self::label('Edelweiß Musterdorf'));
+        $this->assertSame('Katastrophenschutz', self::label('Kater Beispielstadt 13/1'));
+        $this->assertSame('Krisenintervention', self::label('KIT Beispielstadt'));
+        $this->assertSame('Straßenmeisterei', self::label('Straßenmeisterei Musterdorf'));
+    }
+
+    public function test_altes_leitstellenformat(): void {
+        $this->assertSame('Fahrzeug (Feuerwehr Musterdorf)', self::label('1.2.4 XY FL Musterdorf 40/1 ()'));
+        $this->assertSame('Fahrzeug (Feuerwehr Musterdorf)', self::label('l.2.4 XYFL Musterdorf A-VSA ()'));
+        $this->assertSame('Feuerwehr Ober-Musterdorf', self::label('1.2.1 XYZ FF Ober-Musterdorf ()'));
+        $this->assertSame('Feuerwehr Flugplatz Musterdorf', self::label('1.2.4 XY WF Flugplatz Musterdorf ()'));
+        $this->assertSame('Wasserrettung (Wasserwacht)', self::label('1.2.4. XY WW Musterdorf 91/1 (Tauchgerät)'));
+        $this->assertSame('Wasserrettung (DLRG)', self::label('1.2.4 XY PL Beispielstadt Land 7/1 ()'));
+        $this->assertSame('Rettungsdienst (BRK)', self::label('1.2.3 XY RK Musterdorf 71/1 ()'));
+        $this->assertSame('THW', self::label('1.2.4 XY HER Beispielstadt 86/94 ()'));
+        $this->assertSame('Wasserrettung', self::label('1.2.4 XY EL Wasserrettung Beispielstadt ()'));
+        $this->assertSame('Katastrophenschutz', self::label('1.2.4 XY FüGK Beispielstadt ()'));
+        $this->assertSame('Rettungshubschrauber', self::label('1.4.1 X-Y Christoph 99 (RTH-ADAC) ()'));
+        $this->assertSame('Bergwacht', self::label('1.1 XY Edelweis/CH mit Wärmebildkamera ()'));
+        $this->assertSame('Straßenmeisterei', self::label('1.2.4 XY Straßenmeisterei Musterdorf ()'));
+        $this->assertSame('verworfen', self::label('1.2 ILS Schichtführer ()'));
+        $this->assertSame('verworfen', self::label('1.2 ILS Lagedienst Sammelruf ()'));
+    }
+
+    public function test_rollen_fuelltext_und_namen_werden_verworfen(): void {
+        foreach (['Tetra RD_XY', 'Fehlt: zuständige Dienststelle ()', '--- einsatzmittel ---', '(ALARMSCHREIBEN ENDE)',
+                  'Das Alarmschreiben darf nur intern verwendet werden.', 'den Status 5 (Sprechwunsch) verwenden.',
+                  'kein First Responder mit Zeitvorteil', 'Diensthabender Lkr XY', 'Einsatzleiter Wasserrettung Musterdorf',
+                  'Kommandant Musterdorf', 'Leitstelle Beispielstadt Schichtführer', 'Erika Mustermann', 'XY 1'] as $raw) {
+            $this->assertSame('verworfen', self::label($raw), $raw);
         }
-        $this->assertStringContainsString('Florian Aschheim Rettungshunde Mantrailer', $labels);
-        $this->assertStringContainsString('3× Rettungshunde-Fahrzeug (JUH)', $labels);
+        // Mit Kennzahl oder Organisationswort bleibt Unbekanntes für die Prüfliste, aber nicht öffentlich
+        $this->assertSame('unbekannt', self::label('XYZ 40-1'));
+        $this->assertSame('unbekannt', self::label('FF XY'));
+        $labels = self::labels_of(['XYZ 40-1', 'Erika Mustermann', 'Tetra RD_XY', 'Florian Musterdorf']);
+        $this->assertSame(['Feuerwehr Musterdorf'], $labels);
+        $data = ['Einsatz' => ['_id' => '00000000-0000-4000-8000-0000000000ab', 'Allgemein' => [],
+            'Sonstige_EK' => [['Bezeichnung' => 'XYZ 40-1'], ['Bezeichnung' => 'Erika Mustermann']]]];
+        $r = ffami_mpfeuer_record::from_export($data);
+        $this->assertSame(['XYZ 40-1'], $r->unknown_entries()['units']);
+        $this->assertStringNotContainsString('Mustermann', json_encode($r->to_array(), JSON_UNESCAPED_UNICODE));
+    }
+
+    public function test_regel_4_und_zusammenfassen(): void {
+        // ELW und unbekannte Kennzahl gehen zur Teamart, mit der die Organisation schon da ist
+        $this->assertSame(
+            ['3× Rettungshundestaffel (Malteser)', '3× Rettungshundestaffel (DLRG)', '2× Fahrzeug (Feuerwehr Musterdorf)'],
+            self::labels_of(['Johannes Beispielstadt 51/59/1', 'Johannes Beispielstadt 11/10/1', 'Johannes Musterdorf 51/11/1',
+                'SEG Rettungshunde Beispielstadt DLRG', 'Pelikan Beispielstadt Land 9/1', 'Pelikan Beispielstadt Land 9/2',
+                'Florian Musterdorf 40/1', 'Florian Musterdorf UAV+Wärmebildkamera'])
+        );
+        // Sonst gilt die Grundteamart der Organisation
+        $this->assertSame(
+            ['Rettungsdienst (Malteser)', 'Wasserrettung (DLRG)', 'THW'],
+            self::labels_of(['Johannes Musterdorf 11/10/1', 'Pelikan Musterdorf 9/1', 'Heros Musterdorf 1/2'])
+        );
+    }
+
+    public function test_quelle_bleibt_intern_und_neuberechnung(): void {
+        $u = ffami_mpfeuer_record::classify_unit('Rotkreuz Musterdorf 71/1');
+        $this->assertSame('Rotkreuz Musterdorf 71/1', $u['source']);
+        // Alter Bestand ohne Rohbezeichnung: aus Organisation und Typ
+        $legacy = fn($org, $type) => ffami_mpfeuer_record::reclassify_unit(['label' => $type . ' (' . $org . ')', 'org' => $org, 'type' => $type, 'fire' => false, 'known' => true, 'source' => ''])['label'];
+        $this->assertSame('Rettungsdienst (BRK)', $legacy('BRK', 'RTW'));
+        $this->assertSame('Rettungshundestaffel (Johanniter)', $legacy('JUH', 'Rettungshunde-Fahrzeug'));
+        $this->assertSame('Rettungshundestaffel (Malteser)', $legacy('MHD', 'Rettungshundestaffel'));
+        $this->assertSame('Drohne (THW)', $legacy('THW', 'Drohne'));
+        $this->assertSame('Rettungsdienst (Malteser)', $legacy('MHD', 'ELW'));
+        // Alter Datensatz: Feuerwehr mit Rohnamen als Etikett, Unbekanntes mit source
+        $r = ffami_mpfeuer_record::from_array(['id' => 'x', 'units' => [
+            ['label' => 'Florian Musterdorf Land 3/2', 'org' => 'FW', 'type' => '', 'fire' => true, 'known' => true],
+            ['label' => 'ELW (MHD)', 'org' => 'MHD', 'type' => 'ELW', 'fire' => false, 'known' => true, 'source' => ''],
+            ['label' => 'Rettungshundestaffel (MHD)', 'org' => 'MHD', 'type' => 'Rettungshundestaffel', 'fire' => false, 'known' => true, 'source' => ''],
+            ['label' => 'Weitere Einheit', 'org' => '', 'type' => '', 'fire' => false, 'known' => false, 'source' => 'Pelikan Musterdorf 9/1'],
+            ['label' => 'Weitere Einheit', 'org' => '', 'type' => '', 'fire' => false, 'known' => false, 'source' => 'Tetra RD_XY'],
+        ]]);
+        $r->reclassify();
+        $this->assertSame(['Kreisbrandinspektion Musterdorf', '2× Rettungshundestaffel (Malteser)', 'Wasserrettung (DLRG)'], $r->unit_labels());
+        $this->assertSame([], $r->unknown_entries()['units']);
+        $this->assertSame('Florian Musterdorf Land 3/2', $r->units[0]['source']);
+    }
+
+    public function test_beispielexport_ohne_standort_und_ohne_weitere_einheit(): void {
+        $labels = $this->record()->unit_labels();
+        $joined = implode(' | ', $labels);
+        foreach (['Dachau', 'Fürstenfeldbruck', 'Landsberg', 'Starnberg', 'Tetra', 'SEG', 'Weitere Einheit', 'Florian', 'Pelikan'] as $word) {
+            $this->assertStringNotContainsString($word, $joined);
+        }
+        $this->assertContains('6× Rettungshundestaffel (Johanniter)', $labels);
+        $this->assertCount(1, preg_grep('/^2× Fahrzeug \(Feuerwehr /u', $labels));
+        $this->assertContains('Rettungshundestaffel', $labels);
+        $this->assertDoesNotMatchRegularExpression('/\d\/\d/', $joined);
     }
 
     public function test_ungueltige_exporte_werden_abgewiesen(): void {

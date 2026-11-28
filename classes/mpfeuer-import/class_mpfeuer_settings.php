@@ -67,16 +67,16 @@ class ffami_mpfeuer_settings {
         return (array) apply_filters('ffami_mpfeuer_vehicle_map', (array) (self::all()['vehicle_map'] ?? []));
     }
 
-    /** Funkrufname-Präfix → Organisation. */
+    /** Funkrufname-Präfix → Organisation (Standardwerte, ergänzt und überschrieben durch die Pflege im Backend). */
     public static function orgs(): array {
         $orgs = self::all()['orgs'] ?? null;
-        return (array) apply_filters('ffami_mpfeuer_unit_orgs', is_array($orgs) && $orgs ? $orgs : ffami_mpfeuer_record::DEFAULT_ORGS);
+        return (array) apply_filters('ffami_mpfeuer_unit_orgs', array_replace(ffami_mpfeuer_record::DEFAULT_ORGS, is_array($orgs) ? $orgs : []));
     }
 
-    /** Kennzahl → Fahrzeugtyp. */
+    /** Kennzahl → Fahrzeugtyp oder Teamart (Standardwerte, ergänzt und überschrieben durch die Pflege im Backend). */
     public static function types(): array {
         $types = self::all()['types'] ?? null;
-        return (array) apply_filters('ffami_mpfeuer_unit_types', is_array($types) && $types ? $types : ffami_mpfeuer_record::DEFAULT_TYPES);
+        return (array) apply_filters('ffami_mpfeuer_unit_types', array_replace(ffami_mpfeuer_record::DEFAULT_TYPES, is_array($types) ? $types : []));
     }
 
     /** Textarea "Schlüssel = Wert" je Zeile → Array. */
