@@ -46,8 +46,7 @@ class ffami_mpfeuer_queue {
         $existing = self::find_by_export_id($record->id) ?: self::find_by_alarm_ts((int) $record->start_ts);
         $title = trim('MP-Feuer ' . ($record->stichwort !== '' ? $record->stichwort : $record->kategorie));
         if ($record->start_ts) { $title .= ' ' . wp_date('Y-m-d H:i', $record->start_ts); }
-        // HEX-Flags: keine <, >, & im Inhalt, damit kses/Filter das JSON nicht verändern
-        $json = wp_json_encode($record->to_array(), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+        $json = self::encode($record);
         $arr = [
             'post_type'    => self::POST_TYPE,
             'post_status'  => 'private',
@@ -66,6 +65,17 @@ class ffami_mpfeuer_queue {
             update_post_meta($id, 'ffami_mpfeuer_status', self::STATUS_OPEN);
         }
         return [$id, !$existing];
+    }
+
+    /** JSON für post_content. HEX-Flags: keine <, >, & im Inhalt, damit kses/Filter das JSON nicht verändern. */
+    public static function encode(ffami_mpfeuer_record $record): string {
+        return (string) wp_json_encode($record->to_array(), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+    }
+
+    /** Datensatz eines bestehenden Eintrags neu schreiben (Status, Metas und Titel bleiben). */
+    public static function update_record(int $queue_id, ffami_mpfeuer_record $record): bool {
+        $id = wp_update_post(['ID' => $queue_id, 'post_content' => wp_slash(self::encode($record))], true);
+        return !is_wp_error($id) && (int) $id === $queue_id;
     }
 
     public static function find_by_export_id(string $export_id): int {

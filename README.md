@@ -93,15 +93,64 @@ Im Backend gibt es außerdem die Übersicht der Warteschlange (offen/zugeordnet,
 | `Einsatzort` (Straße, PLZ, Ort, Ortsteil, Objekt) | ja, intern | nur Ortsteil (vorbereitet) |
 | `Fahrzeuge` (`FMS_ID`, `Bezeichnung`) | ja, auf eigene Namen abgebildet | ja |
 | `Fahrzeuge[].Besatzung` | ja, intern | nein |
-| `Sonstige_EK` | ja | Feuerwehren (`Florian …`) mit Name, alle anderen nur Typ und Organisation, z. B. „RTW (BRK)“ |
+| `Sonstige_EK` | ja, Rohbezeichnung nur intern | Etiketten: Feuerwehr und Kreisbrandinspektion mit Ort, alle anderen nur Teamart und Organisation, z. B. „Rettungsdienst (BRK)“ |
 | `Personal` | nur Anzahl | Anzahl |
 | `Alarmgeber`, `Leitstellen_Nr`, Fahrzeug-Zeiten (`Zeit_AUS/EIN/ADE/VDE/STOPP`), `Tagebuch`, `Einsatzleiter`, Personennamen, Rollen, MML-Felder, Freitexte, `Statistik`, Brandfelder | **nein** | nein |
 
-Fremde Einheiten werden über den bayerischen Funkrufnamen eingeordnet: Organisation aus dem Präfix (`Florian` FW,
-`Rotkreuz` BRK, `Akkon` JUH, `Johannes` MHD, `Sama` ASB, `Heros` THW, `Christoph` RTH, `Polizei`), Typ aus der
-Kennzahl (`71` RTW, `72` KTW, `76` NEF, `10` ELW, `40` LF, `59` Rettungshunde-Fahrzeug; bei `Einheit/Typ/Nr` zählt
-die mittlere Zahl). Beide Tabellen sind im Backend pflegbar. Was sich nicht einordnen lässt, erscheint neutral als
-„Weitere Einheit“ bzw. „Fahrzeug (Org)“ und in der Prüfliste.
+### Fremde Einheiten (`Sonstige_EK`)
+
+Das Plugin erkennt zwei Formate:
+
+- **Funkrufnamen und Freitexte:** `<Präfix> <Standort> <Kennzahl>/<Nr>` oder z. B. `SEG Rettungshunde <Ort> MHD`,
+  `Fachberater Drohne <Ort>`, `Florian <Ort> UAV+Wärmebildkamera`. Präfixe: `Florian` Feuerwehr, `Rotkreuz` BRK,
+  `Akkon` Johanniter, `Johannes` Malteser, `Sama` ASB, `Heros` THW, `Christoph` Rettungshubschrauber, `Polizei`,
+  `Pelikan` DLRG, `Wasserwacht`, `Edelweiß` Bergwacht, `Kater` Katastrophenschutz.
+- **Altes Leitstellenformat (bis 2022):** `<Bereich> <Kreis> <Kürzel> <Rest> (Gerät)`, z. B. `1.2.4 XY FL <Ort> 40/1 ()`.
+  Kürzel: `FL` Fahrzeug einer Feuerwehr, `FF` Feuerwehr, `WF` Werkfeuerwehr (Rest ist der Ort), `WW` Wasserwacht,
+  `PL` DLRG, `RK` BRK, `HER`/`THW` THW, `KAT`/`FüGK`/`UG`/`ÖEL` Katastrophenschutz, `Christoph`, `Edelweiß`,
+  `Straßenmeisterei`.
+
+Daraus entstehen die Etiketten in `ffami_mpf_units` (gleiche zusammengefasst als `2× …`):
+
+| Etikett | Wann |
+|---|---|
+| `Feuerwehr <Ort>` | Feuerwehr ohne Fahrzeugangabe (`Florian <Ort>`, `FF <Ort>`) |
+| `Fahrzeug (Feuerwehr <Ort>)` | mit Kennzahl, Anhänger (`A-…`), UAV oder anderem Zusatz |
+| `Kreisbrandinspektion <Kreis>` | `Florian <Kreis> Land …`, `… <Kreis>-Land …`, Presseteam |
+| `<Teamart> (<Organisation>)` | z. B. `Rettungshundestaffel (Malteser)`, `Rettungshundestaffel (Feuerwehr <Ort>)`, `Wasserrettung (DLRG)` |
+| `<Teamart>` | ohne Organisation, z. B. `Rettungshubschrauber`, `Polizei` |
+
+Teamarten: Rettungsdienst, Rettungshubschrauber, Rettungshundestaffel, Wasserrettung, Bergwacht, Drohne, THW, Polizei,
+Katastrophenschutz, Krisenintervention, Straßenmeisterei. Kennzahlen (bei `Einheit/Typ/Nr` zählt die mittlere Zahl):
+`71`/`72`/`76`/`79` Rettungsdienst, `59` Rettungshundestaffel, `91`/`98`/`99` Wasserrettung. Ein Fahrzeug ohne eigene
+Teamart (ELW, unbekannte Kennzahl) zählt zur Teamart, mit der seine Organisation schon im Einsatz ist, sonst zur
+Grundteamart (BRK, Malteser, Johanniter, ASB: Rettungsdienst; DLRG, Wasserwacht: Wasserrettung). Präfixe und Kennzahlen
+sind im Backend pflegbar und ergänzen die Standardwerte.
+
+Leitstellen-Rollen und Fülltext (Schichtführer, Lagedienst, Einsatzleiter, Tetra, „Fehlt:“, Alarmschreiben …) werden
+verworfen. Sonstiges Unbekanntes erscheint nicht öffentlich; mit kurzer Kennzahl (`46-1`) oder einem Präfix bzw.
+Kürzel steht es in der Prüfliste, sonst (etwa Personennamen) wird es verworfen, ebenso alles mit Ziffernfolgen ab vier
+Stellen oder führender 0 (Telefonnummern). Die Rohbezeichnung jeder Einheit bleibt intern in der
+Warteschlange (`source`), damit sich der Bestand nach einer Regeländerung neu berechnen lässt:
+
+```sh
+wp ffami mpfeuer reklassifizieren                       # Probe: nur Zählungen, schreibt nichts
+wp ffami mpfeuer reklassifizieren --schreiben --sicherung=/pfad/vorher.json
+wp ffami mpfeuer reklassifizieren --zuruecksetzen=/pfad/vorher.json  # Sicherung zurückschreiben
+```
+
+Die Probe zeigt geänderte Einsätze, „Weitere Einheit“ und „Florian“ vorher/nachher und die Häufigkeit der neuen
+Etiketten (Orte ausgeblendet). `--schreiben` sichert zuerst die alten Werte von `ffami_mpf_units` und
+`ffami_mpf_unknown` und den alten Warteschlangen-Inhalt je Einsatz in die Datei (darf noch nicht existieren,
+Rechte 600) und schreibt dann Metas und Warteschlange neu. **Die Sicherung enthält interne Daten (Adressen): nach
+Prüfung löschen, nie ins Repo.** Geschrieben wird nur, wenn `ffami_mpf_queue_id` des Einsatzes auf den Eintrag zeigt;
+sonst wird er übersprungen und gezählt. Bei einem Schreibfehler bricht der Befehl ab und nennt, bis wohin geschrieben
+wurde. Ältere Einträge ohne Rohbezeichnung werden aus Organisation und Typ berechnet.
+
+Innerhalb eines Einsatzes zählen Feuerwehr-Einträge, die sich nur in der Geräteliste oder in der Schreibweise
+(`Anhänger, Verkehrssicherungs-` = `A-VSA`) unterscheiden, nur einmal. Teamart-Wörter nach dem Ort einer Feuerwehr
+(Rettungshunde, Taucher, Wasserwacht, Notarzt, Polizei, THW, Bergwacht) ergeben die Teamart statt eines Fahrzeugs;
+eine Zahl ohne Schrägstrich nach dem Ort gilt nicht als Kennzahl.
 
 ### Datenschutz
 

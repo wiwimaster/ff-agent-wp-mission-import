@@ -21,11 +21,16 @@ class ffami_mpfeuer_record {
         'Johannes'  => 'MHD',
         'Sama'      => 'ASB',
         'Heros'     => 'THW',
-        'Christoph' => 'RTH',
-        'Polizei'   => 'Polizei',
+        'Christoph'   => 'RTH',
+        'Polizei'     => 'Polizei',
+        'Pelikan'     => 'DLRG',
+        'Wasserwacht' => 'WW',
+        'Edelweiß'    => 'Bergwacht',
+        'Edelweis'    => 'Bergwacht',
+        'Kater'       => 'KAT',
     ];
 
-    /** Standard-Zuordnung Kennzahl → Fahrzeugtyp. */
+    /** Standard-Zuordnung Kennzahl → Fahrzeugtyp (oder direkt eine Teamart). */
     public const DEFAULT_TYPES = [
         '10' => 'ELW',
         '40' => 'LF',
@@ -33,17 +38,92 @@ class ffami_mpfeuer_record {
         '71' => 'RTW',
         '72' => 'KTW',
         '76' => 'NEF',
+        '79' => 'Rettungsdienst',
+        '91' => 'Boot',
+        '98' => 'Boot',
+        '99' => 'Boot',
     ];
 
-    /** Organisationskürzel, die auch ohne Funkrufname-Präfix im Text erkannt werden. */
-    private const ORG_TOKENS = ['BRK', 'JUH', 'MHD', 'ASB', 'THW', 'DLRG', 'RTH'];
-
-    /** Schlagworte für Einheiten ohne Kennzahl (Freitext-Bezeichnungen). */
-    private const KEYWORD_TYPES = [
-        'rettungshunde' => 'Rettungshundestaffel',
-        'drohne'        => 'Drohne',
-        'uav'           => 'Drohne',
+    /** Teamarten in Anzeigereihenfolge (Schnittstelle ffami_mpf_units). */
+    public const TEAMARTEN = [
+        'Rettungsdienst', 'Rettungshubschrauber', 'Rettungshundestaffel', 'Wasserrettung', 'Bergwacht', 'Drohne',
+        'THW', 'Polizei', 'Katastrophenschutz', 'Krisenintervention', 'Straßenmeisterei',
     ];
+
+    /** Organisation (Kürzel oder Name, klein) → [Anzeigeform, Grundteamart, Teamart fest]. */
+    private const ORG_INFO = [
+        'brk'        => ['BRK', 'Rettungsdienst', false],
+        'mhd'        => ['Malteser', 'Rettungsdienst', false],
+        'malteser'   => ['Malteser', 'Rettungsdienst', false],
+        'juh'        => ['Johanniter', 'Rettungsdienst', false],
+        'johanniter' => ['Johanniter', 'Rettungsdienst', false],
+        'asb'        => ['ASB', 'Rettungsdienst', false],
+        'dlrg'       => ['DLRG', 'Wasserrettung', false],
+        'ww'         => ['Wasserwacht', 'Wasserrettung', false],
+        'wasserwacht' => ['Wasserwacht', 'Wasserrettung', false],
+        'thw'        => ['THW', 'THW', true],
+        'rth'        => ['', 'Rettungshubschrauber', true],
+        'polizei'    => ['', 'Polizei', true],
+        'bergwacht'  => ['', 'Bergwacht', true],
+        'kat'        => ['', 'Katastrophenschutz', true],
+        'kit'        => ['', 'Krisenintervention', true],
+    ];
+
+    /** Kürzel des alten Leitstellenformats (bis 2022) und feste Wörter am Anfang → Organisation. */
+    private const LEGACY_CODES = [
+        'fl' => 'FW', 'ff' => 'FW', 'wf' => 'WF', 'ww' => 'WW', 'pl' => 'DLRG', 'rk' => 'BRK', 'her' => 'THW',
+        'thw' => 'THW', 'kat' => 'KAT', 'fügk' => 'KAT', 'ug' => 'KAT', 'öel' => 'KAT', 'kontingent' => 'KAT',
+        'christoph' => 'RTH', 'edelweiß' => 'Bergwacht', 'edelweis' => 'Bergwacht', 'kit' => 'KIT',
+        'straßenmeisterei' => 'Straßenmeisterei',
+    ];
+
+    /** Organisationswörter, die auch ohne Präfix irgendwo im Text erkannt werden. */
+    private const ORG_TOKENS = ['BRK', 'JUH', 'MHD', 'ASB', 'THW', 'DLRG', 'RTH', 'Wasserwacht', 'Malteser', 'Johanniter'];
+
+    /** Teamart-Wörter, die vor der Kennzahl gelten (Regex, klein). */
+    private const STRONG_KEYWORDS = [
+        'Rettungshundestaffel' => '/rettungshunde/u',
+        'Drohne'               => '/drohne|(^|[^\p{L}])uav/u',
+    ];
+
+    /** Teamart-Wörter, die nur gelten, wenn sonst nichts passt (Regex, klein). */
+    private const WEAK_KEYWORDS = [
+        'Wasserrettung'        => '/taucher|wasserrettung|rouv|(^|[^\p{L}])boot/u',
+        'Krisenintervention'   => '/krisenintervention|notfallseelsorge|(^|[^\p{L}])(kit|nfs)([^\p{L}]|$)/u',
+        'Katastrophenschutz'   => '/katastroph|kontingent|fügk|(^|[^\p{L}])(öel|ug|kat)([^\p{L}]|$)/u',
+        'Straßenmeisterei'     => '/straßenmeisterei/u',
+        'Rettungsdienst'       => '/notarzt|rettungsdienst|(^|[^\p{L}])(nef|rtw|ktw|naw)([^\p{L}]|$)/u',
+        'Rettungshubschrauber' => '/christoph|(^|[^\p{L}])(rth|ith)([^\p{L}]|$)/u',
+        'Polizei'              => '/polizei/u',
+        'Bergwacht'            => '/edelwei|bergwacht/u',
+        'THW'                  => '/heros|(^|[^\p{L}])thw([^\p{L}]|$)/u',
+    ];
+
+    /** Fahrzeugtyp (klein) → Teamart. */
+    private const TYPE_TEAMART = [
+        'rtw' => 'Rettungsdienst', 'ktw' => 'Rettungsdienst', 'nef' => 'Rettungsdienst', 'naw' => 'Rettungsdienst',
+        'itw' => 'Rettungsdienst', 'rettungshunde-fahrzeug' => 'Rettungshundestaffel', 'boot' => 'Wasserrettung',
+    ];
+
+    /** Leitstellen-Rollen und Fülltext: werden ganz verworfen (Regex, klein). */
+    private const DISCARD = '/schichtführer|lagedienst|diensthabende|einsatzleiter|kommandant|(^|[^\p{L}])tetra([^\p{L}]|$)|^fehlt:|---|alarmschreiben|status 5|kein first responder|keine feuerwehr|disponieren/u';
+
+    /** Teamart-Wörter nach dem Ort einer Feuerwehr → [Teamart, Organisation]; FW = "Feuerwehr <Ort>". */
+    private const FIRE_TEAM_WORDS = [
+        '/rettungshunde/u'                     => ['Rettungshundestaffel', 'FW'],
+        '/wasserwacht/u'                       => ['Wasserrettung', 'Wasserwacht'],
+        '/taucher/u'                           => ['Wasserrettung', 'FW'],
+        '/rettungsdienst|notarzt/u'            => ['Rettungsdienst', 'FW'],
+        '/polizei/u'                           => ['Polizei', ''],
+        '/(^|[^\p{L}])thw([^\p{L}]|$)/u'     => ['THW', ''],
+        '/bergwacht/u'                         => ['Bergwacht', ''],
+    ];
+
+    /** Wörter in Ortsnamen, nach denen der Name weitergeht. */
+    private const PLACE_PREFIXES = ['bad', 'sankt', 'st.', 'markt'];
+
+    /** Verbinder in Ortsnamen ("Weil am See"). */
+    private const PLACE_CONNECTORS = ['am', 'an', 'im', 'in', 'ob', 'bei', 'a.', 'i.', 'a.d.', 'vor', 'unter', 'auf'];
 
     public string $id = '';
 
@@ -63,7 +143,10 @@ class ffami_mpfeuer_record {
     /** Liste [fms_id, name, crew, known] – crew nur intern. */
     public array $vehicles = [];
 
-    /** Liste [label, org, type, fire, known] – label ist die öffentliche Darstellung. */
+    /**
+     * Liste [label, kind, org, teamart, base, ort, type, fire, known, source]. label ist die öffentliche
+     * Darstellung, source die Rohbezeichnung (nur intern, für spätere Neuberechnung).
+     */
     public array $units = [];
 
     public int $person_count = 0;
@@ -123,8 +206,11 @@ class ffami_mpfeuer_record {
             if (!is_array($u)) { continue; }
             $label = self::text($u['Bezeichnung'] ?? '');
             if ($label === '') { continue; }
-            $r->units[] = self::classify_unit($label, $orgs, $types);
+            $unit = self::classify_unit($label, $orgs, $types);
+            if ($unit['kind'] !== 'verworfen') { $r->units[] = $unit; }
         }
+        $r->units = self::dedupe($r->units);
+        $r->units = $r->resolved_units();
 
         // Personal: nur die Anzahl, keine Namen, Rollen oder Zeiten
         $r->person_count = count(array_filter((array)($e['Personal'] ?? []), 'is_array'));
@@ -133,50 +219,261 @@ class ffami_mpfeuer_record {
     }
 
     /**
-     * Ordnet eine fremde Einheit ein. Feuerwehren behalten ihren Namen,
-     * alle anderen werden auf Typ und Organisation reduziert (kein Standort).
+     * Ordnet eine fremde Einheit ein (Funkrufname, Freitext oder altes Leitstellenformat bis 2022).
+     *
+     * kind: feuerwehr, fahrzeug, kbi (Kreisbrandinspektion), team (Teamart mit Organisation),
+     * unbekannt (nur Prüfliste) oder verworfen (Leitstellen-Rolle, Fülltext, Namen). Bei team ohne
+     * eigene Teamart (ELW, unbekannte Kennzahl) bleibt teamart leer; resolved_units() setzt sie (Regel 4).
      */
     public static function classify_unit(string $label, array $orgs = self::DEFAULT_ORGS, array $types = self::DEFAULT_TYPES): array {
-        $words = preg_split('/\s+/', trim($label));
-        $first = $words[0] ?? '';
-        $org = '';
-        foreach ($orgs as $prefix => $short) {
-            if (strcasecmp((string)$prefix, $first) === 0) { $org = (string)$short; break; }
+        $raw = self::text($label);
+        $lower = mb_strtolower($raw);
+        if ($raw === '' || preg_match(self::DISCARD, $lower)) { return self::unit('verworfen', $raw); }
+
+        // Alles ab "()" ist angehängter Fülltext; Gerätelisten in Klammern fallen weg
+        $clean = (string) preg_replace('/\(\).*$/us', '', $raw);
+        do { $clean = (string) preg_replace('/\([^()]*\)/u', ' ', $clean, -1, $n); } while ($n > 0);
+        $clean = trim((string) preg_replace('/\s+/u', ' ', str_replace(['(', ')'], ' ', $clean)));
+        $tokens = $clean === '' ? [] : explode(' ', $clean);
+
+        // Altes Format: "<Bereich> <Kreis> <Kürzel> <Rest>", z. B. "1.2.4 XY FL Musterdorf 40/1"
+        if ($tokens && preg_match('/^[0-9lI]\.[0-9.]*$/u', $tokens[0])) {
+            array_shift($tokens);
+            if (count($tokens) >= 2 && self::prefix_org($tokens[0], $orgs) === '') {
+                if (preg_match('/^\p{Lu}{2,4}(FL|FF|WF|WW|PL|RK)$/u', $tokens[0], $m)) {
+                    $tokens[0] = $m[1];
+                } elseif (preg_match('/^\p{Lu}{1,4}(-\p{Lu}{1,3})?$/u', $tokens[0])) {
+                    array_shift($tokens);
+                }
+            }
         }
-        if ($org === 'FW') {
-            return ['label' => $label, 'org' => 'FW', 'type' => '', 'fire' => true, 'known' => true];
-        }
-        if ($org === '') {
+        if (!$tokens) { return self::unit('verworfen', $raw); }
+
+        $org_code = self::prefix_org($tokens[0], $orgs);
+        if ($org_code === 'FW') { return self::fire_unit(array_slice($tokens, 1), $raw); }
+        if ($org_code === 'WF') { return self::works_fire_unit(array_slice($tokens, 1), $raw); }
+        $text = mb_strtolower($org_code !== '' ? implode(' ', array_slice($tokens, 1)) : $clean);
+        if ($org_code === '') {
             foreach (self::ORG_TOKENS as $token) {
-                if (preg_match('/(^|[^\p{L}])' . preg_quote($token, '/') . '([^\p{L}]|$)/u', $label)) { $org = $token; break; }
+                if (preg_match('/(^|[^\p{L}])' . preg_quote($token, '/') . '([^\p{L}]|$)/iu', $clean)) { $org_code = $token; break; }
             }
         }
+        [$org, $base, $fixed] = $org_code !== '' ? self::org_info($org_code) : ['', '', false];
 
+        $teamart = '';
         $type = '';
-        // Kennzahl: "71/1" → 71, "51/59/1" → 59 (Einheit/Typ/Nr)
-        if (preg_match('/(\d+)\/(\d+)(?:\/(\d+))?\s*$/', $label, $m)) {
+        foreach (self::STRONG_KEYWORDS as $t => $re) { if (preg_match($re, $text)) { $teamart = $t; break; } }
+        if ($teamart === '' && $fixed) { $teamart = $base; }
+        if ($teamart === '' && preg_match('/(\d+)\s*\/\s*(\d+)(?:\s*\/\s*(\d+))?/u', $clean, $m)) {
+            // Kennzahl: "71/1" → 71, "51/59/1" → 59 (Einheit/Typ/Nr)
             $code = isset($m[3]) && $m[3] !== '' ? $m[2] : $m[1];
-            $type = isset($types[$code]) ? (string)$types[$code] : '';
+            $type = isset($types[$code]) ? (string) $types[$code] : '';
+            $teamart = self::teamart_for_type($type);
         }
-        if ($type === '') {
-            $lower = mb_strtolower($label);
-            foreach (self::KEYWORD_TYPES as $kw => $kwType) {
-                if (preg_match('/(^|[^\p{L}])' . preg_quote($kw, '/') . '/u', $lower)) { $type = $kwType; break; }
-            }
+        if ($teamart === '') {
+            foreach (self::WEAK_KEYWORDS as $t => $re) { if (preg_match($re, $text)) { $teamart = $t; break; } }
+        }
+        if ($teamart === 'Drohne' && $org === '' && preg_match('/fachberater|landkreis/u', $text)) {
+            $org = 'Fachberater des Landkreises';
         }
 
-        $known = $org !== '' && $type !== '';
-        if ($type === '' && $org === '') {
-            $public = 'Weitere Einheit';
-        } elseif ($type === '') {
-            $public = 'Fahrzeug (' . $org . ')';
-        } elseif ($org === '') {
-            $public = $type;
-        } else {
-            $public = $type . ' (' . $org . ')';
+        if ($teamart !== '' || ($org !== '' && $base !== '')) {
+            $u = self::unit('team', $raw);
+            $u['org'] = $org;
+            $u['teamart'] = $teamart;
+            $u['base'] = $base;
+            $u['type'] = $type;
+            $u['label'] = self::team_label($teamart !== '' ? $teamart : $base, $org);
+            return $u;
         }
-        // Original-Bezeichnung nur für die Prüfliste unbekannter Einheiten (intern) behalten
-        return ['label' => $public, 'org' => $org, 'type' => $type, 'fire' => false, 'known' => $known, 'source' => $known ? '' : $label];
+        $org_word = $org !== '';
+        foreach (array_merge(array_keys($orgs), array_keys(self::LEGACY_CODES), self::ORG_TOKENS) as $w) {
+            if ($org_word) { break; }
+            $org_word = (bool) preg_match('/(^|[^\p{L}])' . preg_quote(mb_strtolower((string) $w), '/') . '([^\p{L}]|$)/u', $lower);
+        }
+        return self::unknown($raw, $org_word);
+    }
+
+    /**
+     * Unbekanntes nur behalten (Prüfliste), wenn eine kurze Kennzahl ("40/1", "46-1") oder ein Organisationswort
+     * vorkommt. Ziffernfolgen ab vier Stellen oder mit führender 0 (Telefonnummern) führen immer zum Verwerfen.
+     */
+    private static function unknown(string $raw, bool $org_word): array {
+        if (preg_match('/\d{4,}|(^|\D)0\d/u', $raw)) { return self::unit('verworfen', $raw); }
+        $code = (bool) preg_match('/(^|[^\p{L}\d])\d{1,3}\s*[\/-]\s*\d{1,2}(?!\d)/u', $raw);
+        return self::unit($org_word || $code ? 'unbekannt' : 'verworfen', $raw);
+    }
+
+    /**
+     * Gleiche Feuerwehr-Einträge eines Datensatzes nur einmal zählen: Bezeichnungen, die sich nur in der
+     * Geräteliste in Klammern oder einer Schreibweise ("Anhänger, Verkehrssicherungs-" = "A-VSA") unterscheiden.
+     */
+    private static function dedupe(array $units): array {
+        $seen = [];
+        $out = [];
+        foreach ($units as $u) {
+            $key = (string) ($u['key'] ?? '');
+            if (!empty($u['fire']) && $key !== '') {
+                if (isset($seen[$key])) { continue; }
+                $seen[$key] = true;
+            }
+            $out[] = $u;
+        }
+        return $out;
+    }
+
+    /**
+     * Ordnet eine gespeicherte Einheit neu ein: aus der Rohbezeichnung (source), bei alten
+     * Feuerwehr-Einträgen aus dem Etikett, sonst aus Organisation und Typ (alte Einträge ohne source).
+     */
+    public static function reclassify_unit(array $u, array $orgs = self::DEFAULT_ORGS, array $types = self::DEFAULT_TYPES): array {
+        $source = (string) ($u['source'] ?? '');
+        if ($source !== '') { return self::classify_unit($source, $orgs, $types); }
+        if (!empty($u['fire']) && !isset($u['kind'])) { return self::classify_unit((string) ($u['label'] ?? ''), $orgs, $types); }
+        $org_code = (string) ($u['org'] ?? '');
+        $type = (string) ($u['type'] ?? '');
+        if (isset($u['kind']) && in_array($u['kind'], ['feuerwehr', 'fahrzeug', 'kbi'], true)) { return $u; }
+        [$org, $base, $fixed] = $org_code !== '' ? self::org_info($org_code) : ['', '', false];
+        $teamart = (string) ($u['teamart'] ?? '');
+        if ($teamart === '') {
+            $lower = mb_strtolower($type);
+            foreach (self::STRONG_KEYWORDS as $t => $re) { if (preg_match($re, $lower)) { $teamart = $t; break; } }
+        }
+        if ($teamart === '') { $teamart = self::teamart_for_type($type); }
+        if ($teamart === '' && $fixed) { $teamart = $base; }
+        if ($teamart === '' && ($org === '' || $base === '')) { return self::unit('verworfen', ''); }
+        $n = self::unit('team', '');
+        $n['org'] = $org;
+        $n['teamart'] = $teamart;
+        $n['base'] = $base;
+        $n['type'] = $type;
+        $n['label'] = self::team_label($teamart !== '' ? $teamart : $base, $org);
+        return $n;
+    }
+
+    /** Feuerwehr: "<Ort> [Land|Rettungshunde|Kennzahl|Zusatz]". */
+    private static function fire_unit(array $t, string $raw): array {
+        if (!$t) { return self::unknown($raw, true); }
+        $ort = [array_shift($t)];
+        while ($t) {
+            if (in_array(mb_strtolower(end($ort)), self::PLACE_PREFIXES, true)) {
+                $ort[] = array_shift($t);
+            } elseif (count($t) >= 2 && in_array(mb_strtolower($t[0]), self::PLACE_CONNECTORS, true)) {
+                $ort[] = array_shift($t);
+                $ort[] = array_shift($t);
+            } else {
+                break;
+            }
+        }
+        $ort = implode(' ', $ort);
+        if ($t && mb_strtolower($t[0]) === 'land') { return self::place_unit('kbi', $ort, $raw, array_slice($t, 1)); }
+        if (preg_match('/^(.+)-land$/iu', $ort, $m)) { return self::place_unit('kbi', $m[1], $raw, $t); }
+        // Ohne erkennbaren Ortsnamen (Ziffern, Kürzel wie "XYZ") nur in die Prüfliste
+        if (!preg_match('/\p{Ll}/u', $ort) && !preg_match('/^\p{Lu}{4,}$/u', $ort)) { return self::unknown($raw, true); }
+        $rest = mb_strtolower(implode(' ', $t));
+        foreach (self::FIRE_TEAM_WORDS as $re => [$teamart, $org]) {
+            if (!preg_match($re, $rest)) { continue; }
+            $u = self::unit('team', $raw);
+            $u['org'] = $org === 'FW' ? 'Feuerwehr ' . $ort : $org;
+            $u['teamart'] = $teamart;
+            $u['label'] = self::team_label($teamart, $u['org']);
+            return $u;
+        }
+        // Eine Zahl ohne Schrägstrich ("<Ort> 1") ist keine Kennzahl
+        $t = array_values(array_filter($t, fn($w) => !preg_match('/^\d+$/u', $w)));
+        return self::place_unit($t ? 'fahrzeug' : 'feuerwehr', $ort, $raw, $t);
+    }
+
+    /** Werkfeuerwehr im alten Format: der Rest ist der Ort, eine Kennzahl macht daraus ein Fahrzeug. */
+    private static function works_fire_unit(array $t, string $raw): array {
+        $words = array_values(array_filter($t, fn($w) => !preg_match('/\d/u', $w)));
+        if (!$words) { return self::unknown($raw, true); }
+        $codes = array_values(array_diff($t, $words));
+        return self::place_unit($codes ? 'fahrzeug' : 'feuerwehr', implode(' ', $words), $raw, $codes);
+    }
+
+    /** $rest: Zusatz nach dem Ort (Kennzahl, Anhänger …), bildet mit Art und Ort den Schlüssel für dedupe(). */
+    private static function place_unit(string $kind, string $ort, string $raw, array $rest = []): array {
+        $u = self::unit($kind, $raw);
+        $norm = mb_strtolower(trim(implode(' ', $rest), " ,-"));
+        $norm = (string) preg_replace('/^anhänger,?\s*verkehrssicherungs-?$/u', 'a-vsa', $norm);
+        $u['key'] = $kind . '|' . mb_strtolower($ort) . '|' . ($kind === 'feuerwehr' ? '' : $norm);
+        $u['ort'] = $ort;
+        $u['org'] = $kind === 'kbi' ? '' : 'Feuerwehr ' . $ort;
+        $u['label'] = $kind === 'kbi' ? 'Kreisbrandinspektion ' . $ort : ($kind === 'fahrzeug' ? 'Fahrzeug (Feuerwehr ' . $ort . ')' : 'Feuerwehr ' . $ort);
+        return $u;
+    }
+
+    private static function unit(string $kind, string $source): array {
+        return [
+            'label' => '', 'kind' => $kind, 'org' => '', 'teamart' => '', 'base' => '', 'ort' => '', 'type' => '',
+            'fire' => in_array($kind, ['feuerwehr', 'fahrzeug', 'kbi'], true), 'known' => !in_array($kind, ['unbekannt', 'verworfen'], true),
+            'source' => $source, 'key' => '',
+        ];
+    }
+
+    private static function team_label(string $teamart, string $org): string {
+        return $org !== '' && $org !== $teamart ? $teamart . ' (' . $org . ')' : $teamart;
+    }
+
+    /** Organisationskürzel zum ersten Wort (Einstellung orgs, dann feste Kürzel); leer, wenn keins passt. */
+    private static function prefix_org(string $word, array $orgs): string {
+        $word = mb_strtolower(explode('/', $word)[0]);
+        foreach ($orgs as $prefix => $short) {
+            if (mb_strtolower((string) $prefix) === $word) { return (string) $short; }
+        }
+        return self::LEGACY_CODES[$word] ?? '';
+    }
+
+    /** Kürzel oder Name → [Anzeigeform, Grundteamart, Teamart fest]; eine Teamart als Wert gilt fest. */
+    private static function org_info(string $code): array {
+        $key = mb_strtolower($code);
+        if (isset(self::ORG_INFO[$key])) { return self::ORG_INFO[$key]; }
+        foreach (self::TEAMARTEN as $t) { if (mb_strtolower($t) === $key) { return ['', $t, true]; } }
+        return [$code, '', false];
+    }
+
+    private static function teamart_for_type(string $type): string {
+        $key = mb_strtolower(trim($type));
+        if ($key === '') { return ''; }
+        foreach (self::TEAMARTEN as $t) { if (mb_strtolower($t) === $key) { return $t; } }
+        if (isset(self::TYPE_TEAMART[$key])) { return self::TYPE_TEAMART[$key]; }
+        return strpos($key, 'rettungshunde') !== false ? 'Rettungshundestaffel' : '';
+    }
+
+    /**
+     * Einheiten mit fertigen Etiketten. Regel 4: Fahrzeuge ohne eigene Teamart zählen zur Teamart, mit der
+     * dieselbe Organisation schon im Einsatz ist (die häufigste), sonst zur Grundteamart der Organisation.
+     */
+    public function resolved_units(): array {
+        $seen = [];
+        foreach ($this->units as $u) {
+            if (($u['kind'] ?? '') === 'team' && ($u['teamart'] ?? '') !== '' && ($u['org'] ?? '') !== '') {
+                $seen[$u['org']][$u['teamart']] = ($seen[$u['org']][$u['teamart']] ?? 0) + 1;
+            }
+        }
+        $out = [];
+        foreach ($this->units as $u) {
+            if (($u['kind'] ?? '') === 'team' && ($u['teamart'] ?? '') === '') {
+                $teamart = (string) $u['base'];
+                $best = 0;
+                foreach ($seen[$u['org']] ?? [] as $t => $n) { if ($n > $best) { $best = $n; $teamart = $t; } }
+                $u['label'] = self::team_label($teamart, (string) $u['org']);
+            }
+            $out[] = $u;
+        }
+        return $out;
+    }
+
+    /** Alle Einheiten aus den gespeicherten Angaben neu einordnen (Befehl reklassifizieren). */
+    public function reclassify(array $orgs = self::DEFAULT_ORGS, array $types = self::DEFAULT_TYPES): void {
+        $units = [];
+        foreach ($this->units as $u) {
+            $n = self::reclassify_unit((array) $u, $orgs, $types);
+            if ($n['kind'] !== 'verworfen') { $units[] = $n; }
+        }
+        $this->units = self::dedupe($units);
+        $this->units = $this->resolved_units();
     }
 
     /** "JJJJ-MM-TTTHH:MM:SS" (Ortszeit Europe/Berlin) → Unix-Timestamp. */
@@ -209,10 +506,14 @@ class ffami_mpfeuer_record {
         return $names;
     }
 
-    /** Öffentliche Darstellung der weiteren Kräfte, gleiche Typen zusammengefasst ("2× RTW (BRK)"). */
+    /**
+     * Öffentliche Etiketten der weiteren Kräfte, gleiche zusammengefasst ("2× Fahrzeug (Feuerwehr X)").
+     * Unbekanntes fehlt hier; es steht nur in der Prüfliste.
+     */
     public function unit_labels(): array {
         $counts = [];
-        foreach ($this->units as $u) {
+        foreach ($this->resolved_units() as $u) {
+            if (empty($u['known']) || (string) $u['label'] === '') { continue; }
             $l = (string)$u['label'];
             $counts[$l] = ($counts[$l] ?? 0) + 1;
         }

@@ -101,8 +101,8 @@ class ffami_mpfeuer_admin {
         echo '<tr><th><label for="mpf_kennung">Kennung</label></th><td><input type="text" id="mpf_kennung" name="mpf_kennung" pattern="[A-Za-z0-9]{6}" value="' . esc_attr(ffami_mpfeuer_settings::kennung()) . '" /> <span class="description">sechsstellig aus dem Pfad (Buchstaben und Ziffern); leer = jede annehmen</span></td></tr>';
         echo '<tr><th><label for="mpf_tolerance">Toleranz (Minuten)</label></th><td><input type="number" min="1" max="120" id="mpf_tolerance" name="mpf_tolerance" value="' . esc_attr((string) intdiv(ffami_mpfeuer_settings::tolerance(), 60)) . '" /> <span class="description">Abstand Alarmzeit Widget ↔ Export</span></td></tr>';
         echo '<tr><th><label for="mpf_vehicle_map">Fahrzeug-Zuordnung</label></th><td><textarea id="mpf_vehicle_map" name="mpf_vehicle_map" rows="6" cols="60" placeholder="Steinebach 11/1 = MZF">' . esc_textarea(ffami_mpfeuer_settings::format_map((array) ($s['vehicle_map'] ?? []))) . '</textarea><br><span class="description">Je Zeile <code>FMS_ID = eigener Name</code></span></td></tr>';
-        echo '<tr><th><label for="mpf_orgs">Organisationen</label></th><td><textarea id="mpf_orgs" name="mpf_orgs" rows="6" cols="60">' . esc_textarea(ffami_mpfeuer_settings::format_map(ffami_mpfeuer_settings::orgs())) . '</textarea><br><span class="description">Je Zeile <code>Funkrufname-Präfix = Kürzel</code>; <code>FW</code> = Feuerwehr (wird mit Namen gezeigt)</span></td></tr>';
-        echo '<tr><th><label for="mpf_types">Fahrzeugtypen</label></th><td><textarea id="mpf_types" name="mpf_types" rows="6" cols="60">' . esc_textarea(ffami_mpfeuer_settings::format_map(ffami_mpfeuer_settings::types())) . '</textarea><br><span class="description">Je Zeile <code>Kennzahl = Typ</code></span></td></tr>';
+        echo '<tr><th><label for="mpf_orgs">Organisationen</label></th><td><textarea id="mpf_orgs" name="mpf_orgs" rows="6" cols="60">' . esc_textarea(ffami_mpfeuer_settings::format_map(ffami_mpfeuer_settings::orgs())) . '</textarea><br><span class="description">Je Zeile <code>Funkrufname-Präfix = Kürzel</code>; <code>FW</code> = Feuerwehr (mit Ort), sonst Kürzel (BRK, MHD, JUH, ASB, DLRG, WW, THW, RTH, Polizei, KAT) oder eine Teamart</span></td></tr>';
+        echo '<tr><th><label for="mpf_types">Fahrzeugtypen</label></th><td><textarea id="mpf_types" name="mpf_types" rows="6" cols="60">' . esc_textarea(ffami_mpfeuer_settings::format_map(ffami_mpfeuer_settings::types())) . '</textarea><br><span class="description">Je Zeile <code>Kennzahl = Typ</code> (z. B. RTW, Boot) oder direkt eine Teamart; fehlende Standardwerte gelten weiter</span></td></tr>';
         echo '</tbody></table>';
         echo '<input type="submit" class="button button-primary" name="ffami_mpfeuer_save" value="Speichern" />';
         echo '</form>';
@@ -202,7 +202,7 @@ class ffami_mpfeuer_admin {
             echo '</ul>';
         }
         if ($units) {
-            echo '<p><strong>Weitere Kräfte ohne Typ oder Organisation</strong> (werden neutral als „Weitere Einheit“/„Fahrzeug“ gezeigt):</p><ul>';
+            echo '<p><strong>Weitere Kräfte ohne Typ oder Organisation</strong> (werden nicht öffentlich gezeigt; Präfix oder Kennzahl oben nachtragen, dann neu berechnen mit <code>wp ffami mpfeuer reklassifizieren</code>):</p><ul>';
             foreach ($units as $u => $n) { echo '<li>' . esc_html($u) . ' (' . (int) $n . '×)</li>'; }
             echo '</ul>';
         }
