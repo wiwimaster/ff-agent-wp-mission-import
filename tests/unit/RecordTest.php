@@ -177,6 +177,38 @@ class RecordTest extends MpfeuerTestCase {
         );
     }
 
+    public function test_gleiche_feuerwehr_bezeichnung_zaehlt_einmal(): void {
+        $this->assertSame(
+            ['Fahrzeug (Feuerwehr Musterdorf)', 'Feuerwehr Beispielstadt', '2× Rettungshundestaffel (Malteser)'],
+            self::labels_of(['1.2.4 XY FL Musterdorf 42/1 (Löschwasser)', '1.2.4 XY FL Musterdorf 42/1 (Pressluftatmer)',
+                '1.2.4 XY FL Musterdorf 42/1 ()', 'Florian Beispielstadt', 'FF Beispielstadt',
+                'Johannes Musterdorf 51/59/1', 'Johannes Musterdorf 51/59/2'])
+        );
+        $this->assertSame(['Fahrzeug (Feuerwehr Beispielstadt)'],
+            self::labels_of(['Florian Beispielstadt A-VSA', 'Florian Beispielstadt Anhänger, Verkehrssicherungs- ()']));
+        $this->assertSame(['2× Fahrzeug (Feuerwehr Beispielstadt)'],
+            self::labels_of(['Florian Beispielstadt 40/1', 'Florian Beispielstadt 40/2']));
+    }
+
+    public function test_teamart_woerter_nach_dem_ort_und_zahl_ohne_schraegstrich(): void {
+        $this->assertSame('Wasserrettung (Feuerwehr Musterdorf)', self::label('Florian Musterdorf Taucher'));
+        $this->assertSame('Wasserrettung (Wasserwacht)', self::label('FF Musterdorf Wasserwacht'));
+        $this->assertSame('Rettungsdienst (Feuerwehr Musterdorf)', self::label('Florian Musterdorf Notarzt'));
+        $this->assertSame('Polizei', self::label('Florian Musterdorf Polizei'));
+        $this->assertSame('THW', self::label('Florian Musterdorf THW'));
+        $this->assertSame('Bergwacht', self::label('Florian Musterdorf Bergwacht'));
+        $this->assertSame('Feuerwehr Musterdorf', self::label('1.2.4 XY FL Musterdorf 1 ()'));
+        $this->assertSame('Kreisbrandinspektion Musterdorf', self::label('Florian Musterdorf Land 1'));
+        $this->assertSame('unbekannt', self::label('FF XYZ'));
+    }
+
+    public function test_telefonnummern_und_namen_werden_verworfen(): void {
+        foreach (['Max Mustermann 0171-2345678', 'Leitstelle 08141/22770', 'Anrufer Feuerwehrmann Huber', 'Herr Muster 12345/1'] as $raw) {
+            $this->assertSame('verworfen', self::label($raw), $raw);
+        }
+        $this->assertSame('unbekannt', self::label('XYZ 46-1'));
+    }
+
     public function test_quelle_bleibt_intern_und_neuberechnung(): void {
         $u = ffami_mpfeuer_record::classify_unit('Rotkreuz Musterdorf 71/1');
         $this->assertSame('Rotkreuz Musterdorf 71/1', $u['source']);

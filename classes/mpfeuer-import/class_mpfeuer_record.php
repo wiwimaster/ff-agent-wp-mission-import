@@ -108,6 +108,17 @@ class ffami_mpfeuer_record {
     /** Leitstellen-Rollen und Fülltext: werden ganz verworfen (Regex, klein). */
     private const DISCARD = '/schichtführer|lagedienst|diensthabende|einsatzleiter|kommandant|(^|[^\p{L}])tetra([^\p{L}]|$)|^fehlt:|---|alarmschreiben|status 5|kein first responder|keine feuerwehr|disponieren/u';
 
+    /** Teamart-Wörter nach dem Ort einer Feuerwehr → [Teamart, Organisation]; FW = "Feuerwehr <Ort>". */
+    private const FIRE_TEAM_WORDS = [
+        '/rettungshunde/u'                     => ['Rettungshundestaffel', 'FW'],
+        '/wasserwacht/u'                       => ['Wasserrettung', 'Wasserwacht'],
+        '/taucher/u'                           => ['Wasserrettung', 'FW'],
+        '/rettungsdienst|notarzt/u'            => ['Rettungsdienst', 'FW'],
+        '/polizei/u'                           => ['Polizei', ''],
+        '/(^|[^\p{L}])thw([^\p{L}]|$)/u'     => ['THW', ''],
+        '/bergwacht/u'                         => ['Bergwacht', ''],
+    ];
+
     /** Wörter in Ortsnamen, nach denen der Name weitergeht. */
     private const PLACE_PREFIXES = ['bad', 'sankt', 'st.', 'markt'];
 
@@ -198,6 +209,7 @@ class ffami_mpfeuer_record {
             $unit = self::classify_unit($label, $orgs, $types);
             if ($unit['kind'] !== 'verworfen') { $r->units[] = $unit; }
         }
+        $r->units = self::dedupe($r->units);
         $r->units = $r->resolved_units();
 
         // Personal: nur die Anzahl, keine Namen, Rollen oder Zeiten
@@ -274,10 +286,40 @@ class ffami_mpfeuer_record {
             $u['label'] = self::team_label($teamart !== '' ? $teamart : $base, $org);
             return $u;
         }
-        // Unbekannt: nur mit Kennzahl oder Organisationswort behalten, sonst (z. B. Personennamen) verwerfen
-        $keep = $org !== '' || preg_match('/\d+\s*[\/-]\s*\d+/u', $clean)
-            || preg_match('/feuerwehr|fachberater|(^|[^\p{L}])(ff|fl)([^\p{L}]|$)/u', $lower);
-        return self::unit($keep ? 'unbekannt' : 'verworfen', $raw);
+        $org_word = $org !== '';
+        foreach (array_merge(array_keys($orgs), array_keys(self::LEGACY_CODES), self::ORG_TOKENS) as $w) {
+            if ($org_word) { break; }
+            $org_word = (bool) preg_match('/(^|[^\p{L}])' . preg_quote(mb_strtolower((string) $w), '/') . '([^\p{L}]|$)/u', $lower);
+        }
+        return self::unknown($raw, $org_word);
+    }
+
+    /**
+     * Unbekanntes nur behalten (Prüfliste), wenn eine kurze Kennzahl ("40/1", "46-1") oder ein Organisationswort
+     * vorkommt. Ziffernfolgen ab vier Stellen oder mit führender 0 (Telefonnummern) führen immer zum Verwerfen.
+     */
+    private static function unknown(string $raw, bool $org_word): array {
+        if (preg_match('/\d{4,}|(^|\D)0\d/u', $raw)) { return self::unit('verworfen', $raw); }
+        $code = (bool) preg_match('/(^|[^\p{L}\d])\d{1,3}\s*[\/-]\s*\d{1,2}(?!\d)/u', $raw);
+        return self::unit($org_word || $code ? 'unbekannt' : 'verworfen', $raw);
+    }
+
+    /**
+     * Gleiche Feuerwehr-Einträge eines Datensatzes nur einmal zählen: Bezeichnungen, die sich nur in der
+     * Geräteliste in Klammern oder einer Schreibweise ("Anhänger, Verkehrssicherungs-" = "A-VSA") unterscheiden.
+     */
+    private static function dedupe(array $units): array {
+        $seen = [];
+        $out = [];
+        foreach ($units as $u) {
+            $key = (string) ($u['key'] ?? '');
+            if (!empty($u['fire']) && $key !== '') {
+                if (isset($seen[$key])) { continue; }
+                $seen[$key] = true;
+            }
+            $out[] = $u;
+        }
+        return $out;
     }
 
     /**
@@ -311,7 +353,7 @@ class ffami_mpfeuer_record {
 
     /** Feuerwehr: "<Ort> [Land|Rettungshunde|Kennzahl|Zusatz]". */
     private static function fire_unit(array $t, string $raw): array {
-        if (!$t) { return self::unit('unbekannt', $raw); }
+        if (!$t) { return self::unknown($raw, true); }
         $ort = [array_shift($t)];
         while ($t) {
             if (in_array(mb_strtolower(end($ort)), self::PLACE_PREFIXES, true)) {
@@ -324,29 +366,38 @@ class ffami_mpfeuer_record {
             }
         }
         $ort = implode(' ', $ort);
-        if ($t && mb_strtolower($t[0]) === 'land') { return self::place_unit('kbi', $ort, $raw); }
-        if (preg_match('/^(.+)-land$/iu', $ort, $m)) { return self::place_unit('kbi', $m[1], $raw); }
+        if ($t && mb_strtolower($t[0]) === 'land') { return self::place_unit('kbi', $ort, $raw, array_slice($t, 1)); }
+        if (preg_match('/^(.+)-land$/iu', $ort, $m)) { return self::place_unit('kbi', $m[1], $raw, $t); }
         // Ohne erkennbaren Ortsnamen (Ziffern, Kürzel wie "XYZ") nur in die Prüfliste
-        if (!preg_match('/\p{Ll}/u', $ort) && !preg_match('/^\p{Lu}{4,}$/u', $ort)) { return self::unit('unbekannt', $raw); }
-        if (preg_match('/rettungshunde/u', mb_strtolower(implode(' ', $t)))) {
+        if (!preg_match('/\p{Ll}/u', $ort) && !preg_match('/^\p{Lu}{4,}$/u', $ort)) { return self::unknown($raw, true); }
+        $rest = mb_strtolower(implode(' ', $t));
+        foreach (self::FIRE_TEAM_WORDS as $re => [$teamart, $org]) {
+            if (!preg_match($re, $rest)) { continue; }
             $u = self::unit('team', $raw);
-            $u['org'] = 'Feuerwehr ' . $ort;
-            $u['teamart'] = 'Rettungshundestaffel';
-            $u['label'] = self::team_label('Rettungshundestaffel', $u['org']);
+            $u['org'] = $org === 'FW' ? 'Feuerwehr ' . $ort : $org;
+            $u['teamart'] = $teamart;
+            $u['label'] = self::team_label($teamart, $u['org']);
             return $u;
         }
-        return self::place_unit($t ? 'fahrzeug' : 'feuerwehr', $ort, $raw);
+        // Eine Zahl ohne Schrägstrich ("<Ort> 1") ist keine Kennzahl
+        $t = array_values(array_filter($t, fn($w) => !preg_match('/^\d+$/u', $w)));
+        return self::place_unit($t ? 'fahrzeug' : 'feuerwehr', $ort, $raw, $t);
     }
 
     /** Werkfeuerwehr im alten Format: der Rest ist der Ort, eine Kennzahl macht daraus ein Fahrzeug. */
     private static function works_fire_unit(array $t, string $raw): array {
         $words = array_values(array_filter($t, fn($w) => !preg_match('/\d/u', $w)));
-        if (!$words) { return self::unit('unbekannt', $raw); }
-        return self::place_unit(count($words) < count($t) ? 'fahrzeug' : 'feuerwehr', implode(' ', $words), $raw);
+        if (!$words) { return self::unknown($raw, true); }
+        $codes = array_values(array_diff($t, $words));
+        return self::place_unit($codes ? 'fahrzeug' : 'feuerwehr', implode(' ', $words), $raw, $codes);
     }
 
-    private static function place_unit(string $kind, string $ort, string $raw): array {
+    /** $rest: Zusatz nach dem Ort (Kennzahl, Anhänger …), bildet mit Art und Ort den Schlüssel für dedupe(). */
+    private static function place_unit(string $kind, string $ort, string $raw, array $rest = []): array {
         $u = self::unit($kind, $raw);
+        $norm = mb_strtolower(trim(implode(' ', $rest), " ,-"));
+        $norm = (string) preg_replace('/^anhänger,?\s*verkehrssicherungs-?$/u', 'a-vsa', $norm);
+        $u['key'] = $kind . '|' . mb_strtolower($ort) . '|' . ($kind === 'feuerwehr' ? '' : $norm);
         $u['ort'] = $ort;
         $u['org'] = $kind === 'kbi' ? '' : 'Feuerwehr ' . $ort;
         $u['label'] = $kind === 'kbi' ? 'Kreisbrandinspektion ' . $ort : ($kind === 'fahrzeug' ? 'Fahrzeug (Feuerwehr ' . $ort . ')' : 'Feuerwehr ' . $ort);
@@ -357,7 +408,7 @@ class ffami_mpfeuer_record {
         return [
             'label' => '', 'kind' => $kind, 'org' => '', 'teamart' => '', 'base' => '', 'ort' => '', 'type' => '',
             'fire' => in_array($kind, ['feuerwehr', 'fahrzeug', 'kbi'], true), 'known' => !in_array($kind, ['unbekannt', 'verworfen'], true),
-            'source' => $source,
+            'source' => $source, 'key' => '',
         ];
     }
 
@@ -421,7 +472,7 @@ class ffami_mpfeuer_record {
             $n = self::reclassify_unit((array) $u, $orgs, $types);
             if ($n['kind'] !== 'verworfen') { $units[] = $n; }
         }
-        $this->units = $units;
+        $this->units = self::dedupe($units);
         $this->units = $this->resolved_units();
     }
 

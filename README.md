@@ -128,19 +128,29 @@ Grundteamart (BRK, Malteser, Johanniter, ASB: Rettungsdienst; DLRG, Wasserwacht:
 sind im Backend pflegbar und ergänzen die Standardwerte.
 
 Leitstellen-Rollen und Fülltext (Schichtführer, Lagedienst, Einsatzleiter, Tetra, „Fehlt:“, Alarmschreiben …) werden
-verworfen. Sonstiges Unbekanntes erscheint nicht öffentlich; mit Kennzahl oder Organisationswort steht es in der
-Prüfliste, sonst (etwa Personennamen) wird es verworfen. Die Rohbezeichnung jeder Einheit bleibt intern in der
+verworfen. Sonstiges Unbekanntes erscheint nicht öffentlich; mit kurzer Kennzahl (`46-1`) oder einem Präfix bzw.
+Kürzel steht es in der Prüfliste, sonst (etwa Personennamen) wird es verworfen, ebenso alles mit Ziffernfolgen ab vier
+Stellen oder führender 0 (Telefonnummern). Die Rohbezeichnung jeder Einheit bleibt intern in der
 Warteschlange (`source`), damit sich der Bestand nach einer Regeländerung neu berechnen lässt:
 
 ```sh
 wp ffami mpfeuer reklassifizieren                       # Probe: nur Zählungen, schreibt nichts
 wp ffami mpfeuer reklassifizieren --schreiben --sicherung=/pfad/vorher.json
+wp ffami mpfeuer reklassifizieren --zuruecksetzen=/pfad/vorher.json  # Sicherung zurückschreiben
 ```
 
 Die Probe zeigt geänderte Einsätze, „Weitere Einheit“ und „Florian“ vorher/nachher und die Häufigkeit der neuen
 Etiketten (Orte ausgeblendet). `--schreiben` sichert zuerst die alten Werte von `ffami_mpf_units` und
-`ffami_mpf_unknown` je Einsatz in die Datei (darf noch nicht existieren) und schreibt dann Metas und
-Warteschlange neu. Ältere Einträge ohne Rohbezeichnung werden aus Organisation und Typ berechnet.
+`ffami_mpf_unknown` und den alten Warteschlangen-Inhalt je Einsatz in die Datei (darf noch nicht existieren,
+Rechte 600) und schreibt dann Metas und Warteschlange neu. **Die Sicherung enthält interne Daten (Adressen): nach
+Prüfung löschen, nie ins Repo.** Geschrieben wird nur, wenn `ffami_mpf_queue_id` des Einsatzes auf den Eintrag zeigt;
+sonst wird er übersprungen und gezählt. Bei einem Schreibfehler bricht der Befehl ab und nennt, bis wohin geschrieben
+wurde. Ältere Einträge ohne Rohbezeichnung werden aus Organisation und Typ berechnet.
+
+Innerhalb eines Einsatzes zählen Feuerwehr-Einträge, die sich nur in der Geräteliste oder in der Schreibweise
+(`Anhänger, Verkehrssicherungs-` = `A-VSA`) unterscheiden, nur einmal. Teamart-Wörter nach dem Ort einer Feuerwehr
+(Rettungshunde, Taucher, Wasserwacht, Notarzt, Polizei, THW, Bergwacht) ergeben die Teamart statt eines Fahrzeugs;
+eine Zahl ohne Schrägstrich nach dem Ort gilt nicht als Kennzahl.
 
 ### Datenschutz
 
