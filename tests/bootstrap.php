@@ -102,6 +102,7 @@ function home_url($p = '') { return 'https://example.invalid' . $p; }
 function rest_url($p = '') { return 'https://example.invalid/wp-json/' . $p; }
 function has_post_thumbnail($id) { return false; }
 function get_post_types($args = [], $output = 'names') { $t = array_values(array_unique(array_merge(['post', 'page', 'attachment', 'revision', 'mission', 'ffami_mpfeuer'], array_keys($GLOBALS['wp_stub']['post_types'] ?? [])))); return array_combine($t, $t); }
+function get_post_stati($args = [], $output = 'names') { $t = ['publish', 'future', 'draft', 'pending', 'private', 'trash', 'auto-draft', 'inherit']; return array_combine($t, $t); }
 function get_post_thumbnail_id($id) { return (int) get_post_meta($id, '_thumbnail_id', true); }
 function set_post_thumbnail($id, $att) { update_post_meta($id, '_thumbnail_id', (int) $att); return true; }
 function delete_post_thumbnail($id) { delete_post_meta($id, '_thumbnail_id'); return true; }
@@ -109,8 +110,55 @@ function remove_filter($hook, $cb, $prio = 10) { return true; }
 /** Lädt nichts herunter: legt einen Anhang an, sofern die Adresse nicht in wp_stub['sideload_fail'] steht. */
 function media_sideload_image($url, $post_id, $desc = null, $return = 'html') {
     if (in_array($url, $GLOBALS['wp_stub']['sideload_fail'] ?? [], true)) { return new WP_Error('http_404', 'Stub-Fehler'); }
-    return wp_insert_post(['post_type' => 'attachment', 'post_status' => 'inherit', 'post_parent' => (int) $post_id, 'post_title' => basename((string) parse_url($url, PHP_URL_PATH))]);
+    $name = basename((string) parse_url($url, PHP_URL_PATH));
+    $id = wp_insert_post(['post_type' => 'attachment', 'post_status' => 'inherit', 'post_parent' => (int) $post_id, 'post_title' => $name]);
+    update_post_meta($id, '_wp_attached_file', '2026/09/ffagent-' . $name . '.jpg');
+    return $id;
 }
+
+/** $wpdb nur für SELECT … WHERE ID != %d AND post_type NOT IN (…) AND (post_content LIKE %s OR …). */
+class wp_stub_wpdb {
+    public string $posts = 'wp_posts';
+    public string $postmeta = 'wp_postmeta';
+    public array $queries = [];
+    public function esc_like($t) { return addcslashes((string) $t, '_%\\'); }
+    public function prepare($query, ...$args) {
+        if (count($args) === 1 && is_array($args[0])) { $args = $args[0]; }
+        return preg_replace_callback('/%[ds]/', function ($m) use (&$args) {
+            $v = array_shift($args);
+            return $m[0] === '%d' ? (string) (int) $v : "'" . addslashes((string) $v) . "'";
+        }, $query);
+    }
+    public function get_results($sql) {
+        $this->queries[] = $sql;
+        preg_match('/ID != (\d+)/', $sql, $ex);
+        preg_match('/NOT IN \(([^)]*)\)/', $sql, $ni);
+        $types = array_map(fn($t) => trim($t, " '"), explode(',', $ni[1] ?? ''));
+        preg_match_all("/LIKE '((?:[^'\\\\]|\\\\.)*)'/", $sql, $lk);
+        $res = [];
+        foreach ($lk[1] as $like) {
+            $like = stripslashes($like); // addslashes aus prepare zurücknehmen
+            $re = '';
+            for ($i = 0, $n = strlen($like); $i < $n; $i++) {
+                $c = $like[$i];
+                if ($c === '\\' && $i + 1 < $n) { $re .= preg_quote($like[++$i], '/'); }
+                elseif ($c === '%') { $re .= '.*'; }
+                elseif ($c === '_') { $re .= '.'; }
+                else { $re .= preg_quote($c, '/'); }
+            }
+            $res[] = '/^' . $re . '$/s';
+        }
+        $out = [];
+        foreach ($GLOBALS['wp_stub']['posts'] as $id => $p) {
+            if ((int) $id === (int) ($ex[1] ?? 0) || in_array($p->post_type, $types, true)) { continue; }
+            foreach ($res as $re) {
+                if (preg_match($re, $p->post_content)) { $out[] = (object) ['ID' => $id, 'post_content' => $p->post_content]; break; }
+            }
+        }
+        return $out;
+    }
+}
+$GLOBALS['wpdb'] = new wp_stub_wpdb();
 function wp_delete_attachment($id, $force = false) {
     if (!isset($GLOBALS['wp_stub']['posts'][(int) $id])) { return false; }
     $GLOBALS['wp_stub']['deleted'][] = (int) $id;
@@ -209,6 +257,11 @@ function get_posts($args = []) {
     $out = [];
     foreach ($GLOBALS['wp_stub']['posts'] as $id => $p) {
         if ($type !== 'any' && !in_array($p->post_type, (array) $type, true)) { continue; }
+        // Status wie WordPress: 'any' ohne Papierkorb, Liste wörtlich; ohne Angabe nicht gefiltert
+        if (isset($args['post_status'])) {
+            $st = $args['post_status'];
+            if ($st === 'any' ? $p->post_status === 'trash' : !in_array($p->post_status, (array) $st, true)) { continue; }
+        }
         if (isset($args['post_parent']) && $p->post_parent !== (int) $args['post_parent']) { continue; }
         $ok = true;
         foreach ((array) ($args['meta_query'] ?? []) as $k => $clause) {

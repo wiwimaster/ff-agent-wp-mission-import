@@ -6,9 +6,9 @@
  *
  * Gleicht außerdem ab: Bilder, die das Plugin früher geladen hat (Meta `_external_image_url`)
  * und die es in FF Agent nicht mehr gibt, verschwinden als Beitragsbild und aus der Galerie.
- * Der Anhang wird endgültig gelöscht, wenn ihn kein anderer Beitrag als Beitragsbild und kein
- * anderer Einsatz in der Galerie nutzt. Von Hand gesetzte Bilder ohne `_external_image_url`
- * bleiben unberührt.
+ * Der Anhang wird endgültig gelöscht, wenn ihn kein anderer Beitrag nutzt, weder als
+ * Beitragsbild noch im Inhalt (siehe is_used_elsewhere). Vom Einsatz selbst wird er in jedem
+ * Fall gelöst. Von Hand gesetzte Bilder ohne `_external_image_url` bleiben unberührt.
  */
 class ffami_image_import {
 
@@ -161,13 +161,21 @@ class ffami_image_import {
         }
     }
 
-    /** Nutzt ein anderer Beitrag den Anhang als Beitragsbild oder ein anderer Einsatz in der Galerie? */
+    /** Beitragstypen, deren Inhalt oder Beitragsbild einen Anhang nutzen kann. */
+    private const IGNORED_TYPES = ['revision', 'attachment', 'nav_menu_item'];
+
+    /**
+     * Nutzt ein anderer Beitrag den Anhang? Gezählt wird jeder Beitragstyp außer Revision,
+     * Anhang und Menüeintrag, in jedem Status (auch Entwurf, privat, Papierkorb):
+     * als Beitragsbild oder im Inhalt (Klasse wp-image-ID, "id" in einem Bild-, Galerie- oder
+     * Cover-Block, "ids" eines Galerie-Blocks, [gallery ids=…] oder die Datei-Adresse).
+     */
     private function is_used_elsewhere(int $attachment_id, int $post_id): bool {
-        // alle Beitragstypen, auch solche, die 'any' ausschließt (exclude_from_search)
-        $types = array_values(array_diff(get_post_types([], 'names'), ['revision', 'attachment', 'nav_menu_item']));
+        $types = array_values(array_diff(get_post_types([], 'names'), self::IGNORED_TYPES));
+        $stati = array_values(array_unique(array_merge(array_keys(get_post_stati()), ['trash', 'draft', 'pending', 'private', 'future', 'publish'])));
         $thumbs = get_posts([
             'post_type'      => $types ?: 'any',
-            'post_status'    => 'any',
+            'post_status'    => $stati, // 'any' schließt den Papierkorb aus
             'posts_per_page' => 2,
             'fields'         => 'ids',
             'meta_query'     => [['key' => '_thumbnail_id', 'value' => $attachment_id, 'compare' => '=']],
@@ -175,17 +183,47 @@ class ffami_image_import {
         foreach ($thumbs as $id) {
             if ((int) $id !== $post_id) { return true; }
         }
-        $missions = get_posts([
-            'post_type'      => 'mission',
-            'post_status'    => 'any',
-            'posts_per_page' => -1,
-            'fields'         => 'ids',
-        ]);
-        foreach ($missions as $id) {
-            if ((int) $id === $post_id) { continue; }
-            $content = (string) get_post_field('post_content', (int) $id);
-            if (strpos($content, '[gallery') === false) { continue; }
+        return $this->is_used_in_content($attachment_id, $post_id);
+    }
+
+    /**
+     * Eine Abfrage mit LIKE als Vorauswahl, danach genaue Prüfung je Treffer
+     * (LIKE "wp-image-12" träfe auch "wp-image-123").
+     */
+    private function is_used_in_content(int $attachment_id, int $post_id): bool {
+        global $wpdb;
+        if (!isset($wpdb) || !is_object($wpdb)) { return true; } // ohne Datenbankzugriff lieber behalten
+
+        $exact = [
+            '/\bwp-image-' . $attachment_id . '\b/',
+            '/<!--\s*wp:(?:image|gallery|cover)\s+\{[^}]*"id"\s*:\s*' . $attachment_id . '\b/',
+            '/<!--\s*wp:gallery\s+\{[^}]*"ids"\s*:\s*\[[^\]]*\b' . $attachment_id . '\b/',
+        ];
+        $likes = [
+            '%' . $wpdb->esc_like('wp-image-' . $attachment_id) . '%',
+            '%' . $wpdb->esc_like('"id":' . $attachment_id) . '%',
+            '%' . $wpdb->esc_like('"ids":[') . '%' . $attachment_id . '%',
+            '%' . $wpdb->esc_like('[gallery') . '%' . $attachment_id . '%',
+        ];
+        $file = (string) get_post_meta($attachment_id, '_wp_attached_file', true);
+        if ($file !== '' && preg_match('/^(.+?)(?:-scaled)?\.([a-z0-9]+)$/i', basename($file), $m)) {
+            // Original, -scaled und Größen wie -300x200 haben denselben Anfang
+            $likes[] = '%/' . $wpdb->esc_like($m[1]) . '%';
+            $exact[] = '/\/' . preg_quote($m[1], '/') . '(?:-scaled)?(?:-\d+x\d+)?\.' . preg_quote($m[2], '/') . '\b/i';
+        }
+
+        $ignored = implode(',', array_fill(0, count(self::IGNORED_TYPES), '%s'));
+        $where = implode(' OR ', array_fill(0, count($likes), 'post_content LIKE %s'));
+        $sql = $wpdb->prepare(
+            "SELECT ID, post_content FROM {$wpdb->posts} WHERE ID != %d AND post_type NOT IN ($ignored) AND ($where)",
+            array_merge([$post_id], self::IGNORED_TYPES, $likes)
+        );
+        foreach ((array) $wpdb->get_results($sql) as $row) {
+            $content = (string) ($row->post_content ?? '');
             if (in_array($attachment_id, self::gallery_ids($content), true)) { return true; }
+            foreach ($exact as $re) {
+                if (preg_match($re, $content)) { return true; }
+            }
         }
         return false;
     }

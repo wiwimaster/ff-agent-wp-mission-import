@@ -117,4 +117,55 @@ class ImageTest extends MpfeuerTestCase {
         $this->assertSame($a, get_post_thumbnail_id($id));
         $this->assertSame([], $GLOBALS['wp_stub']['deleted']);
     }
+
+    /** Bild a am Einsatz, fremder Beitrag mit $content, dann a in FF Agent entfernt. */
+    private function remove_with_foreign_content(string $content, string $type = 'post', string $status = 'publish'): array {
+        $id = $this->import([$this->img('a'), $this->img('b')]);
+        $a = $this->attachment('a');
+        $foreign = wp_insert_post(['post_type' => $type, 'post_status' => $status, 'post_content' => str_replace('{ID}', (string) $a, $content)]);
+        $this->import([$this->img('b')]);
+        return [$id, $a, $foreign];
+    }
+
+    public function test_anhang_bleibt_bei_klasse_wp_image_im_inhalt_und_wird_vom_einsatz_geloest(): void {
+        [$id, $a] = $this->remove_with_foreign_content('<p><img class="alignnone size-large wp-image-{ID}" src="x.jpg"></p>');
+        $this->assertNotNull(get_post($a));
+        $this->assertSame($this->attachment('b'), get_post_thumbnail_id($id)); // vom Einsatz gelöst
+        $this->assertNotContains($a, ffami_image_import::gallery_ids(get_post($id)->post_content));
+    }
+
+    public function test_anhang_bleibt_bei_bildblock_in_entwurf_einer_seite(): void {
+        [, $a] = $this->remove_with_foreign_content('<!-- wp:image {"id":{ID},"sizeSlug":"large"} --><figure></figure><!-- /wp:image -->', 'page', 'draft');
+        $this->assertNotNull(get_post($a));
+    }
+
+    public function test_anhang_bleibt_bei_galerie_block_mit_ids(): void {
+        [, $a] = $this->remove_with_foreign_content('<!-- wp:gallery {"ids":[7,{ID}],"linkTo":"none"} --><!-- /wp:gallery -->');
+        $this->assertNotNull(get_post($a));
+    }
+
+    public function test_anhang_bleibt_bei_gallery_shortcode_in_beitrag_im_papierkorb(): void {
+        [, $a] = $this->remove_with_foreign_content('[gallery ids="5,{ID}"]', 'post', 'trash');
+        $this->assertNotNull(get_post($a));
+    }
+
+    public function test_anhang_bleibt_bei_datei_adresse_einer_bildgroesse(): void {
+        [, $a] = $this->remove_with_foreign_content('<img src="https://example.invalid/wp-content/uploads/2026/09/ffagent-a-300x200.jpg">');
+        $this->assertNotNull(get_post($a));
+    }
+
+    public function test_anhang_bleibt_als_beitragsbild_eines_beitrags_im_papierkorb(): void {
+        $id = $this->import([$this->img('a')]);
+        $a = $this->attachment('a');
+        $trashed = wp_insert_post(['post_type' => 'post', 'post_status' => 'trash']);
+        set_post_thumbnail($trashed, $a);
+        $this->import([]);
+        $this->assertSame(0, get_post_thumbnail_id($id));
+        $this->assertNotNull(get_post($a));
+    }
+
+    public function test_aehnliche_ids_und_dateinamen_schuetzen_nicht(): void {
+        [, $a] = $this->remove_with_foreign_content('<img class="wp-image-{ID}9" src="/2026/09/ffagent-ab.jpg"> <!-- wp:image {"id":{ID}0} --> [gallery ids="{ID}1"]');
+        $this->assertNull(get_post($a));
+    }
 }
