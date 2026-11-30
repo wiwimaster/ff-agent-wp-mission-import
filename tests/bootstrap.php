@@ -18,6 +18,7 @@ function wp_stub_reset(): void {
     $GLOBALS['wp_stub'] = [
         'actions' => [], 'options' => [], 'transients' => [], 'posts' => [], 'meta' => [],
         'next_id' => 1, 'routes' => [], 'rewrite' => [], 'remote' => [], 'insert_fail' => false,
+        'as' => [], 'deleted' => [],
     ];
     $_SERVER['REMOTE_ADDR'] = '192.0.2.1';
     unset($_SERVER['PHP_AUTH_USER'], $_SERVER['PHP_AUTH_PW'], $_SERVER['HTTP_AUTHORIZATION'], $_SERVER['REQUEST_URI'], $_SERVER['HTTP_X_FORWARDED_FOR'], $_SERVER['HTTP_CF_CONNECTING_IP']);
@@ -38,6 +39,29 @@ function apply_filters($hook, $value, ...$a) {
     foreach ($list as $cbs) { foreach ($cbs as [$cb, $n]) { $value = call_user_func_array($cb, array_slice(array_merge([$value], $a), 0, max(1, $n))); } }
     return $value;
 }
+
+// ---------------------------------------------------------------- Action Scheduler (nur Einreihen merken)
+function as_enqueue_async_action($hook, $args = [], $group = '') { $GLOBALS['wp_stub']['as'][] = ['hook' => $hook, 'args' => $args, 'group' => $group, 'time' => time()]; return count($GLOBALS['wp_stub']['as']); }
+function as_schedule_single_action($ts, $hook, $args = [], $group = '') { $GLOBALS['wp_stub']['as'][] = ['hook' => $hook, 'args' => $args, 'group' => $group, 'time' => (int) $ts]; return count($GLOBALS['wp_stub']['as']); }
+function as_has_scheduled_action($hook, $args = null, $group = '') {
+    foreach ($GLOBALS['wp_stub']['as'] as $a) { if ($a['hook'] === $hook && ($args === null || $a['args'] === $args)) { return true; } }
+    return false;
+}
+/** Eingereihte Aktionen abarbeiten (wie Action Scheduler: Argumente in Reihenfolge). */
+function wp_stub_run_actions(?string $hook = null): int {
+    $n = 0;
+    while (true) {
+        $idx = null;
+        foreach ($GLOBALS['wp_stub']['as'] as $i => $a) { if ($hook === null || $a['hook'] === $hook) { $idx = $i; break; } }
+        if ($idx === null) { return $n; }
+        $a = $GLOBALS['wp_stub']['as'][$idx];
+        unset($GLOBALS['wp_stub']['as'][$idx]);
+        do_action($a['hook'], ...array_values($a['args']));
+        $n++;
+    }
+}
+
+define('DAY_IN_SECONDS', 86400);
 
 // ---------------------------------------------------------------- Optionen
 function get_option($k, $d = false) { return array_key_exists($k, $GLOBALS['wp_stub']['options']) ? $GLOBALS['wp_stub']['options'][$k] : $d; }
