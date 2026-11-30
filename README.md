@@ -22,6 +22,11 @@ Tage oder Wochen später ergänzt werden, auch dann auf die Website, wenn sich d
 
 Voraussetzungen: PHP ≥ 8.1, Plugin „Action Scheduler“ (oder WooCommerce).
 
+Wartung: Die beiden Knöpfe „Alle Einsätze neu importieren“ und „Alle Einsatzdaten löschen (ohne Neu-Import)“ stehen
+im Abschnitt „Wartung“ am Ende der Admin-Seite. Sie löschen alle Einsätze samt Bildern und werden nur ausgeführt, wenn
+im Feld daneben `LÖSCHEN` steht (Groß-/Kleinschreibung egal, `LOESCHEN` ebenfalls). Das prüft der Server, nicht nur
+die Rückfrage im Browser. Fehlt das Wort, wird nichts gelöscht.
+
 ## MP-Feuer-Export
 
 FF-Agent schickt einen Einsatz per Hand („Export an MP-Feuer“) als
