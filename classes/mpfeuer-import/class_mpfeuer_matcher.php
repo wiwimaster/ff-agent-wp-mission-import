@@ -9,6 +9,10 @@
  * Mehrdeutige Treffer werden über die Fahrzeugnamen plausibilisiert, sonst
  * bleiben sie offen und erscheinen im Backend. Offene Einträge bleiben ohne
  * Frist liegen, bis der Einsatz im Widget erscheint (auch Jahre später).
+ *
+ * Jede neue Zuordnung meldet `ffami_mpfeuer_received( $queue_id, $record, 'zugeordnet' )`
+ * genau einmal: beim Eingang über den REST-Endpunkt (der die Action selbst auslöst), bei
+ * der späteren Zuordnung nach einem Widget-Import, beim Nachholen und von Hand im Backend.
  */
 class ffami_mpfeuer_matcher {
 
@@ -44,8 +48,21 @@ class ffami_mpfeuer_matcher {
         $ts = (int) get_post_meta($post_id, 'ffami_alarm_ts', true);
         if ($ts <= 0) { return; }
         foreach (ffami_mpfeuer_queue::find_open_near($ts, ffami_mpfeuer_settings::tolerance()) as $queue_id) {
-            self::match($queue_id);
+            if (self::match($queue_id) === self::RESULT_MATCHED) {
+                self::notify_matched($queue_id);
+            }
         }
+    }
+
+    /**
+     * Neue Zuordnung außerhalb des REST-Endpunkts melden. Argumente in Form und Reihenfolge
+     * wie im Endpunkt: Queue-ID, Datensatz (Fahrzeuge umgeschlüsselt), Ergebnis.
+     */
+    private static function notify_matched(int $queue_id): void {
+        $record = ffami_mpfeuer_queue::get_record($queue_id);
+        if (!$record) { return; }
+        $record->remap_vehicles(ffami_mpfeuer_settings::vehicle_map());
+        do_action('ffami_mpfeuer_received', $queue_id, $record, self::RESULT_MATCHED);
     }
 
     /**
@@ -160,6 +177,7 @@ class ffami_mpfeuer_matcher {
         }
         self::detach($queue_id);
         self::apply($queue_id, $mission_id);
+        self::notify_matched($queue_id);
         return true;
     }
 
@@ -171,13 +189,16 @@ class ffami_mpfeuer_matcher {
     /** "Zuordnung nachholen": offene Einträge erneut versuchen, zugeordnete neu schreiben (z.B. nach geänderter Fahrzeug-Zuordnung). */
     public static function retry(): array {
         $stats = [];
-        $ids = array_merge(
-            ffami_mpfeuer_queue::list_ids(ffami_mpfeuer_queue::STATUS_OPEN, -1),
-            ffami_mpfeuer_queue::list_ids(ffami_mpfeuer_queue::STATUS_MATCHED, -1)
-        );
+        $open = ffami_mpfeuer_queue::list_ids(ffami_mpfeuer_queue::STATUS_OPEN, -1);
+        $ids = array_merge($open, ffami_mpfeuer_queue::list_ids(ffami_mpfeuer_queue::STATUS_MATCHED, -1));
+        $open = array_flip($open);
         foreach ($ids as $id) {
             $r = self::match($id);
             $stats[$r] = ($stats[$r] ?? 0) + 1;
+            // nur neue Zuordnungen melden; bereits zugeordnete werden bloß neu geschrieben
+            if ($r === self::RESULT_MATCHED && isset($open[$id])) {
+                self::notify_matched($id);
+            }
         }
         return $stats;
     }
