@@ -108,4 +108,15 @@ class HookTest extends MpfeuerTestCase {
         $this->assertSame([[$second, 'zugeordnet']], array_map(fn($f) => [$f[0], $f[2]], $this->fired));
         $this->assertNotSame('', get_post_meta($matched_mission, 'ffami_mpf_id', true));
     }
+
+    public function test_nachholen_meldet_umhaengen_nach_geloeschtem_einsatz(): void {
+        $first = $this->create_mission(self::EXPORT_TS);
+        $queue_id = $this->receive();
+        unset($GLOBALS['wp_stub']['posts'][$first]);        // Einsatz gelöscht
+        $second = $this->create_mission(self::EXPORT_TS + 20);
+        $this->fired = [];
+        ffami_mpfeuer_matcher::retry();
+        $this->assertSame([[$queue_id, 'zugeordnet']], array_map(fn($f) => [$f[0], $f[2]], $this->fired));
+        $this->assertSame((string) $second, get_post_meta($queue_id, 'ffami_matched_post', true));
+    }
 }

@@ -189,14 +189,18 @@ class ffami_mpfeuer_matcher {
     /** "Zuordnung nachholen": offene Einträge erneut versuchen, zugeordnete neu schreiben (z.B. nach geänderter Fahrzeug-Zuordnung). */
     public static function retry(): array {
         $stats = [];
-        $open = ffami_mpfeuer_queue::list_ids(ffami_mpfeuer_queue::STATUS_OPEN, -1);
-        $ids = array_merge($open, ffami_mpfeuer_queue::list_ids(ffami_mpfeuer_queue::STATUS_MATCHED, -1));
-        $open = array_flip($open);
+        $ids = array_merge(
+            ffami_mpfeuer_queue::list_ids(ffami_mpfeuer_queue::STATUS_OPEN, -1),
+            ffami_mpfeuer_queue::list_ids(ffami_mpfeuer_queue::STATUS_MATCHED, -1)
+        );
         foreach ($ids as $id) {
+            $before = ffami_mpfeuer_queue::get_status($id) === ffami_mpfeuer_queue::STATUS_MATCHED
+                ? (int) get_post_meta($id, 'ffami_matched_post', true) : 0;
             $r = self::match($id);
             $stats[$r] = ($stats[$r] ?? 0) + 1;
-            // nur neue Zuordnungen melden; bereits zugeordnete werden bloß neu geschrieben
-            if ($r === self::RESULT_MATCHED && isset($open[$id])) {
+            // nur neue Zuordnungen melden (bisher offen oder auf einen anderen Einsatz umgehängt);
+            // unverändert zugeordnete werden bloß neu geschrieben
+            if ($r === self::RESULT_MATCHED && (int) get_post_meta($id, 'ffami_matched_post', true) !== $before) {
                 self::notify_matched($id);
             }
         }

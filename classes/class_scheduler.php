@@ -258,12 +258,20 @@ class ffami_scheduler {
         return $out;
     }
 
-    /** Einzelimport einreihen, sofern nicht schon geplant oder in Arbeit. */
+    /**
+     * Einzelimport einreihen, sofern nicht schon geplant oder in Arbeit.
+     * Steht ein Einsatz in der Sperre, ohne dass Action Scheduler noch eine wartende oder
+     * laufende Aktion dazu hat (Abbruch durch fatalen Fehler, finally lief nicht), ist die
+     * Sperre verwaist: Sie wird gelöst, sonst käme der Einsatz in keinem Lauf mehr dran.
+     */
     private function enqueue_import(string $missionId, string $missionUrl) : bool {
-        if (!function_exists('as_enqueue_async_action')) { return false; }
-        if ($this->is_pending($missionId)) { return false; }
+        if (!function_exists('as_enqueue_async_action') || !function_exists('as_has_scheduled_action')) { return false; }
         $args = ['mission_id' => $missionId, 'mission_url' => $missionUrl];
-        if (function_exists('as_has_scheduled_action') && as_has_scheduled_action(self::IMPORT_HOOK, $args, self::GROUP)) { return false; }
+        if (as_has_scheduled_action(self::IMPORT_HOOK, $args, self::GROUP)) { return false; }
+        if ($this->is_pending($missionId)) {
+            $this->remove_pending($missionId);
+            $this->log_event('Verwaiste Sperre gelöst', ['mission_id' => $missionId]);
+        }
         as_enqueue_async_action(self::IMPORT_HOOK, $args, self::GROUP);
         $this->add_pending($missionId);
         return true;

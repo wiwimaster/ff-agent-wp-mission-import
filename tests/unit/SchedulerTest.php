@@ -148,4 +148,12 @@ class SchedulerTest extends MpfeuerTestCase {
         $this->import('01', strtotime('2027-01-02 10:00 UTC'));
         $this->assertSame(0, $this->scheduler->poll_year_missions());
     }
+
+    public function test_verwaiste_sperre_wird_geloest(): void {
+        $this->import('01', self::NOW - DAY_IN_SECONDS);
+        update_option('ffami_pending_missions', ['m01']);   // Import brach ab, finally lief nicht
+        $this->assertSame(1, $this->scheduler->poll_window_missions());
+        $this->assertSame(['m01'], get_option('ffami_pending_missions'));
+        $this->assertCount(1, $this->queued('ffami_import_single_mission'));
+    }
 }
