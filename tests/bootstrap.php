@@ -68,7 +68,7 @@ function esc_url_raw($u, $protocols = null) {
 }
 function sanitize_user($s, $strict = false) { return trim((string) $s); }
 function sanitize_key($s) { return preg_replace('/[^a-z0-9_\-]/', '', strtolower((string) $s)); }
-function sanitize_title($s) { return trim(preg_replace('/[^a-z0-9]+/', '-', strtolower((string) $s)), '-'); }
+function sanitize_title($s) { return trim(preg_replace('/[^a-z0-9_]+/', '-', strtolower((string) $s)), '-'); } // wie WordPress: Unterstrich bleibt
 function wp_parse_args($a, $d) { return array_merge($d, (array) $a); }
 function wp_timezone() { return new DateTimeZone('Europe/Berlin'); }
 function wp_date($format, $ts = null) { return (new DateTimeImmutable('@' . ($ts ?? time())))->setTimezone(wp_timezone())->format($format); }
