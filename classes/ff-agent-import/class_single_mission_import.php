@@ -47,12 +47,15 @@ class ffami_single_mission_import {
         $isNew = $this->is_new_mission();
         $isUpdated = !$isNew && $this->is_updated_mission();
         if ($isNew || $isUpdated) {
+            // Bilder vor dem Speichern merken: Speichern schreibt den Inhalt samt Galerie neu
+            $previousImages = $isUpdated ? ffami_image_import::previous_images($this->existing_post_id) : [];
+
             // 3. Speichern (wirft bei Fehler, dann kein Bildimport)
             $this->import_mission_data();
 
-            // 4. Bilder
-            if ($this->mission->has_images) {
-                new ffami_image_import($this->mission);
+            // 4. Bilder: neue laden, in FF Agent entfernte lösen (auch wenn keine Bilder mehr da sind)
+            if ($this->mission->has_images || $previousImages) {
+                new ffami_image_import($this->mission, $previousImages);
             }
         } else {
             // Unverändert: Alarmzeit trotzdem aus dem Widget setzen (ersetzt Schätzwerte der Nachrüstung)

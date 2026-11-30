@@ -101,6 +101,22 @@ function get_gmt_from_date($local) { return (new DateTimeImmutable($local, wp_ti
 function home_url($p = '') { return 'https://example.invalid' . $p; }
 function rest_url($p = '') { return 'https://example.invalid/wp-json/' . $p; }
 function has_post_thumbnail($id) { return false; }
+function get_post_types($args = [], $output = 'names') { $t = array_values(array_unique(array_merge(['post', 'page', 'attachment', 'revision', 'mission', 'ffami_mpfeuer'], array_keys($GLOBALS['wp_stub']['post_types'] ?? [])))); return array_combine($t, $t); }
+function get_post_thumbnail_id($id) { return (int) get_post_meta($id, '_thumbnail_id', true); }
+function set_post_thumbnail($id, $att) { update_post_meta($id, '_thumbnail_id', (int) $att); return true; }
+function delete_post_thumbnail($id) { delete_post_meta($id, '_thumbnail_id'); return true; }
+function remove_filter($hook, $cb, $prio = 10) { return true; }
+/** Lädt nichts herunter: legt einen Anhang an, sofern die Adresse nicht in wp_stub['sideload_fail'] steht. */
+function media_sideload_image($url, $post_id, $desc = null, $return = 'html') {
+    if (in_array($url, $GLOBALS['wp_stub']['sideload_fail'] ?? [], true)) { return new WP_Error('http_404', 'Stub-Fehler'); }
+    return wp_insert_post(['post_type' => 'attachment', 'post_status' => 'inherit', 'post_parent' => (int) $post_id, 'post_title' => basename((string) parse_url($url, PHP_URL_PATH))]);
+}
+function wp_delete_attachment($id, $force = false) {
+    if (!isset($GLOBALS['wp_stub']['posts'][(int) $id])) { return false; }
+    $GLOBALS['wp_stub']['deleted'][] = (int) $id;
+    unset($GLOBALS['wp_stub']['posts'][(int) $id], $GLOBALS['wp_stub']['meta'][(int) $id]);
+    return true;
+}
 function register_post_type($t, $args) { $GLOBALS['wp_stub']['post_types'][$t] = $args; }
 function register_rest_route($ns, $route, $args) { $GLOBALS['wp_stub']['routes'][$ns . $route] = $args; }
 function add_rewrite_rule($re, $q, $pos) { $GLOBALS['wp_stub']['rewrite'][$re] = $q; }
@@ -124,6 +140,7 @@ class WP_Post {
     public string $post_name = '';
     public string $post_date = '';
     public string $post_date_gmt = '';
+    public int $post_parent = 0;
 }
 
 function wp_insert_post($arr, $wp_error = false) {
@@ -134,6 +151,7 @@ function wp_insert_post($arr, $wp_error = false) {
     if (!$id) { $id = $GLOBALS['wp_stub']['next_id']++; }
     $post->ID = $id;
     foreach (['post_type', 'post_status', 'post_title', 'post_name'] as $f) { if (isset($arr[$f])) { $post->$f = (string) $arr[$f]; } }
+    if (isset($arr['post_parent'])) { $post->post_parent = (int) $arr['post_parent']; }
     if (isset($arr['post_content'])) { $post->post_content = wp_unslash((string) $arr['post_content']); }
     if (!empty($arr['post_date'])) {
         $post->post_date = $arr['post_date'];
@@ -190,7 +208,8 @@ function get_posts($args = []) {
     $type = $args['post_type'] ?? 'post';
     $out = [];
     foreach ($GLOBALS['wp_stub']['posts'] as $id => $p) {
-        if ($p->post_type !== $type) { continue; }
+        if ($type !== 'any' && !in_array($p->post_type, (array) $type, true)) { continue; }
+        if (isset($args['post_parent']) && $p->post_parent !== (int) $args['post_parent']) { continue; }
         $ok = true;
         foreach ((array) ($args['meta_query'] ?? []) as $k => $clause) {
             if ($k === 'relation') { continue; }
