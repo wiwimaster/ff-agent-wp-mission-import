@@ -77,7 +77,7 @@ class ffami_admin_panel {
         }
 
         // Reset & Neu-Import Verarbeitung
-    if (isset($_POST['ffami_reset_all']) && check_admin_referer('ffami_reset_all_action')) {
+    if (isset($_POST['ffami_reset_all']) && check_admin_referer('ffami_reset_all_action') && $this->wartung_freigegeben()) {
             $deleted = 0; $attachDeleted = 0;
             // 1. Alle Mission Posts löschen
             $all_missions = get_posts(['post_type'=>'mission','numberposts'=>-1,'fields'=>'ids']);
@@ -111,7 +111,7 @@ class ffami_admin_panel {
         }
 
         // Nur Löschen (Purge) ohne Neuimport
-        if (isset($_POST['ffami_purge_all']) && check_admin_referer('ffami_purge_all_action')) {
+        if (isset($_POST['ffami_purge_all']) && check_admin_referer('ffami_purge_all_action') && $this->wartung_freigegeben()) {
             $deleted = 0; $attachDeleted = 0;
             $all_missions = get_posts(['post_type'=>'mission','numberposts'=>-1,'fields'=>'ids']);
             foreach ($all_missions as $mid) {
@@ -139,18 +139,6 @@ class ffami_admin_panel {
         wp_nonce_field('ffami_force_check_action');
     echo '<input type="submit" name="ffami_force_check" class="button button-secondary" value="Full Scan jetzt (alle Jahre prüfen & planen)" />';
         echo '</form>';
-
-    // Reset Button
-    echo '<form method="post" style="margin:5px 0;" onsubmit="return confirm(\'Alle Einsätze und Import-Zwischenspeicher wirklich löschen? Dies kann nicht rückgängig gemacht werden.\');">';
-    wp_nonce_field('ffami_reset_all_action');
-    echo '<input type="submit" name="ffami_reset_all" class="button button-secondary" style="background:#b32d2e; color:#fff; border-color:#b32d2e;" value="Alle Einsätze neu importieren" />';
-    echo '</form>';
-
-    // Purge Button (nur löschen)
-    echo '<form method="post" style="margin:5px 0;" onsubmit="return confirm(\'Alle Einsätze und Import-Zwischenspeicher LÖSCHEN ohne Neu-Import?\');">';
-    wp_nonce_field('ffami_purge_all_action');
-    echo '<input type="submit" name="ffami_purge_all" class="button" style="background:#771d1e; color:#fff; border-color:#771d1e;" value="Alle Einsatzdaten löschen (ohne Neu-Import)" />';
-    echo '</form>';
 
         // Gesamte Missionsstatistik
         $mission_query = new WP_Query([
@@ -291,5 +279,51 @@ class ffami_admin_panel {
             echo '</tbody></table></div>';
         }
 
+        // Wartung: Aktionen, die alle Einsätze löschen
+        echo '<hr><h2>Wartung</h2>';
+        echo '<p>Diese Aktionen löschen alle Einsätze samt Bildern. Sie lassen sich nicht rückgängig machen.</p>';
+
+        // Reset Button
+        echo '<form method="post" style="margin:5px 0;" onsubmit="return confirm(\'Alle Einsätze und Import-Zwischenspeicher wirklich löschen? Dies kann nicht rückgängig gemacht werden.\');">';
+        wp_nonce_field('ffami_reset_all_action');
+        echo '<input type="text" name="ffami_wartung_bestaetigung" value="" autocomplete="off" placeholder="Zur Bestätigung LÖSCHEN eintippen" aria-label="Zur Bestätigung LÖSCHEN eintippen" style="width:280px" /> ';
+        echo '<input type="submit" name="ffami_reset_all" class="button button-secondary" style="background:#b32d2e; color:#fff; border-color:#b32d2e;" value="Alle Einsätze neu importieren" />';
+        echo '</form>';
+
+        // Purge Button (nur löschen)
+        echo '<form method="post" style="margin:5px 0;" onsubmit="return confirm(\'Alle Einsätze und Import-Zwischenspeicher LÖSCHEN ohne Neu-Import?\');">';
+        wp_nonce_field('ffami_purge_all_action');
+        echo '<input type="text" name="ffami_wartung_bestaetigung" value="" autocomplete="off" placeholder="Zur Bestätigung LÖSCHEN eintippen" aria-label="Zur Bestätigung LÖSCHEN eintippen" style="width:280px" /> ';
+        echo '<input type="submit" name="ffami_purge_all" class="button" style="background:#771d1e; color:#fff; border-color:#771d1e;" value="Alle Einsatzdaten löschen (ohne Neu-Import)" />';
+        echo '</form>';
+
+    }
+
+    /**
+     * Prüft das Bestätigungsfeld der Wartungsaktionen. Ohne das Wort LÖSCHEN
+     * wird nichts gelöscht und ein Fehlerhinweis ausgegeben.
+     */
+    private function wartung_freigegeben(): bool {
+        $eingabe = isset($_POST['ffami_wartung_bestaetigung']) ? wp_unslash($_POST['ffami_wartung_bestaetigung']) : '';
+        if (self::bestaetigt($eingabe)) { return true; }
+        echo '<div class="notice notice-error"><p>Nicht ausgeführt: Bitte LÖSCHEN eintippen.</p></div>';
+        return false;
+    }
+
+    /**
+     * True, wenn die Eingabe nach trim LÖSCHEN lautet (Groß-/Kleinschreibung egal,
+     * LOESCHEN ebenfalls erlaubt).
+     *
+     * @param mixed $eingabe Wert aus dem Formularfeld.
+     */
+    public static function bestaetigt($eingabe): bool {
+        if (!is_string($eingabe)) { return false; }
+        $wort = trim($eingabe);
+        if (class_exists('Normalizer')) {
+            $normalisiert = Normalizer::normalize($wort, Normalizer::FORM_C);
+            if (is_string($normalisiert)) { $wort = $normalisiert; }
+        }
+        $wort = mb_strtoupper($wort, 'UTF-8');
+        return $wort === 'LÖSCHEN' || $wort === 'LOESCHEN';
     }
 }
