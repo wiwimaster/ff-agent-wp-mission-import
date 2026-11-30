@@ -18,6 +18,7 @@ function wp_stub_reset(): void {
     $GLOBALS['wp_stub'] = [
         'actions' => [], 'options' => [], 'transients' => [], 'posts' => [], 'meta' => [],
         'next_id' => 1, 'routes' => [], 'rewrite' => [], 'remote' => [], 'insert_fail' => false,
+        'as' => [], 'deleted' => [],
     ];
     $_SERVER['REMOTE_ADDR'] = '192.0.2.1';
     unset($_SERVER['PHP_AUTH_USER'], $_SERVER['PHP_AUTH_PW'], $_SERVER['HTTP_AUTHORIZATION'], $_SERVER['REQUEST_URI'], $_SERVER['HTTP_X_FORWARDED_FOR'], $_SERVER['HTTP_CF_CONNECTING_IP']);
@@ -38,6 +39,29 @@ function apply_filters($hook, $value, ...$a) {
     foreach ($list as $cbs) { foreach ($cbs as [$cb, $n]) { $value = call_user_func_array($cb, array_slice(array_merge([$value], $a), 0, max(1, $n))); } }
     return $value;
 }
+
+// ---------------------------------------------------------------- Action Scheduler (nur Einreihen merken)
+function as_enqueue_async_action($hook, $args = [], $group = '') { $GLOBALS['wp_stub']['as'][] = ['hook' => $hook, 'args' => $args, 'group' => $group, 'time' => time()]; return count($GLOBALS['wp_stub']['as']); }
+function as_schedule_single_action($ts, $hook, $args = [], $group = '') { $GLOBALS['wp_stub']['as'][] = ['hook' => $hook, 'args' => $args, 'group' => $group, 'time' => (int) $ts]; return count($GLOBALS['wp_stub']['as']); }
+function as_has_scheduled_action($hook, $args = null, $group = '') {
+    foreach ($GLOBALS['wp_stub']['as'] as $a) { if ($a['hook'] === $hook && ($args === null || $a['args'] === $args)) { return true; } }
+    return false;
+}
+/** Eingereihte Aktionen abarbeiten (wie Action Scheduler: Argumente in Reihenfolge). */
+function wp_stub_run_actions(?string $hook = null): int {
+    $n = 0;
+    while (true) {
+        $idx = null;
+        foreach ($GLOBALS['wp_stub']['as'] as $i => $a) { if ($hook === null || $a['hook'] === $hook) { $idx = $i; break; } }
+        if ($idx === null) { return $n; }
+        $a = $GLOBALS['wp_stub']['as'][$idx];
+        unset($GLOBALS['wp_stub']['as'][$idx]);
+        do_action($a['hook'], ...array_values($a['args']));
+        $n++;
+    }
+}
+
+define('DAY_IN_SECONDS', 86400);
 
 // ---------------------------------------------------------------- Optionen
 function get_option($k, $d = false) { return array_key_exists($k, $GLOBALS['wp_stub']['options']) ? $GLOBALS['wp_stub']['options'][$k] : $d; }
@@ -68,7 +92,7 @@ function esc_url_raw($u, $protocols = null) {
 }
 function sanitize_user($s, $strict = false) { return trim((string) $s); }
 function sanitize_key($s) { return preg_replace('/[^a-z0-9_\-]/', '', strtolower((string) $s)); }
-function sanitize_title($s) { return trim(preg_replace('/[^a-z0-9]+/', '-', strtolower((string) $s)), '-'); }
+function sanitize_title($s) { return trim(preg_replace('/[^a-z0-9_]+/', '-', strtolower((string) $s)), '-'); } // wie WordPress: Unterstrich bleibt
 function wp_parse_args($a, $d) { return array_merge($d, (array) $a); }
 function wp_timezone() { return new DateTimeZone('Europe/Berlin'); }
 function wp_date($format, $ts = null) { return (new DateTimeImmutable('@' . ($ts ?? time())))->setTimezone(wp_timezone())->format($format); }
@@ -77,6 +101,70 @@ function get_gmt_from_date($local) { return (new DateTimeImmutable($local, wp_ti
 function home_url($p = '') { return 'https://example.invalid' . $p; }
 function rest_url($p = '') { return 'https://example.invalid/wp-json/' . $p; }
 function has_post_thumbnail($id) { return false; }
+function get_post_types($args = [], $output = 'names') { $t = array_values(array_unique(array_merge(['post', 'page', 'attachment', 'revision', 'mission', 'ffami_mpfeuer'], array_keys($GLOBALS['wp_stub']['post_types'] ?? [])))); return array_combine($t, $t); }
+function get_post_stati($args = [], $output = 'names') { $t = ['publish', 'future', 'draft', 'pending', 'private', 'trash', 'auto-draft', 'inherit']; return array_combine($t, $t); }
+function get_post_thumbnail_id($id) { return (int) get_post_meta($id, '_thumbnail_id', true); }
+function set_post_thumbnail($id, $att) { update_post_meta($id, '_thumbnail_id', (int) $att); return true; }
+function delete_post_thumbnail($id) { delete_post_meta($id, '_thumbnail_id'); return true; }
+function remove_filter($hook, $cb, $prio = 10) { return true; }
+/** Lädt nichts herunter: legt einen Anhang an, sofern die Adresse nicht in wp_stub['sideload_fail'] steht. */
+function media_sideload_image($url, $post_id, $desc = null, $return = 'html') {
+    if (in_array($url, $GLOBALS['wp_stub']['sideload_fail'] ?? [], true)) { return new WP_Error('http_404', 'Stub-Fehler'); }
+    $name = basename((string) parse_url($url, PHP_URL_PATH));
+    $id = wp_insert_post(['post_type' => 'attachment', 'post_status' => 'inherit', 'post_parent' => (int) $post_id, 'post_title' => $name]);
+    update_post_meta($id, '_wp_attached_file', '2026/09/ffagent-' . $name . '.jpg');
+    return $id;
+}
+
+/** $wpdb nur für SELECT … WHERE ID != %d AND post_type NOT IN (…) AND (post_content LIKE %s OR …). */
+class wp_stub_wpdb {
+    public string $posts = 'wp_posts';
+    public string $postmeta = 'wp_postmeta';
+    public array $queries = [];
+    public function esc_like($t) { return addcslashes((string) $t, '_%\\'); }
+    public function prepare($query, ...$args) {
+        if (count($args) === 1 && is_array($args[0])) { $args = $args[0]; }
+        return preg_replace_callback('/%[ds]/', function ($m) use (&$args) {
+            $v = array_shift($args);
+            return $m[0] === '%d' ? (string) (int) $v : "'" . addslashes((string) $v) . "'";
+        }, $query);
+    }
+    public function get_results($sql) {
+        $this->queries[] = $sql;
+        preg_match('/ID != (\d+)/', $sql, $ex);
+        preg_match('/NOT IN \(([^)]*)\)/', $sql, $ni);
+        $types = array_map(fn($t) => trim($t, " '"), explode(',', $ni[1] ?? ''));
+        preg_match_all("/LIKE '((?:[^'\\\\]|\\\\.)*)'/", $sql, $lk);
+        $res = [];
+        foreach ($lk[1] as $like) {
+            $like = stripslashes($like); // addslashes aus prepare zurücknehmen
+            $re = '';
+            for ($i = 0, $n = strlen($like); $i < $n; $i++) {
+                $c = $like[$i];
+                if ($c === '\\' && $i + 1 < $n) { $re .= preg_quote($like[++$i], '/'); }
+                elseif ($c === '%') { $re .= '.*'; }
+                elseif ($c === '_') { $re .= '.'; }
+                else { $re .= preg_quote($c, '/'); }
+            }
+            $res[] = '/^' . $re . '$/s';
+        }
+        $out = [];
+        foreach ($GLOBALS['wp_stub']['posts'] as $id => $p) {
+            if ((int) $id === (int) ($ex[1] ?? 0) || in_array($p->post_type, $types, true)) { continue; }
+            foreach ($res as $re) {
+                if (preg_match($re, $p->post_content)) { $out[] = (object) ['ID' => $id, 'post_content' => $p->post_content]; break; }
+            }
+        }
+        return $out;
+    }
+}
+$GLOBALS['wpdb'] = new wp_stub_wpdb();
+function wp_delete_attachment($id, $force = false) {
+    if (!isset($GLOBALS['wp_stub']['posts'][(int) $id])) { return false; }
+    $GLOBALS['wp_stub']['deleted'][] = (int) $id;
+    unset($GLOBALS['wp_stub']['posts'][(int) $id], $GLOBALS['wp_stub']['meta'][(int) $id]);
+    return true;
+}
 function register_post_type($t, $args) { $GLOBALS['wp_stub']['post_types'][$t] = $args; }
 function register_rest_route($ns, $route, $args) { $GLOBALS['wp_stub']['routes'][$ns . $route] = $args; }
 function add_rewrite_rule($re, $q, $pos) { $GLOBALS['wp_stub']['rewrite'][$re] = $q; }
@@ -100,6 +188,7 @@ class WP_Post {
     public string $post_name = '';
     public string $post_date = '';
     public string $post_date_gmt = '';
+    public int $post_parent = 0;
 }
 
 function wp_insert_post($arr, $wp_error = false) {
@@ -110,6 +199,7 @@ function wp_insert_post($arr, $wp_error = false) {
     if (!$id) { $id = $GLOBALS['wp_stub']['next_id']++; }
     $post->ID = $id;
     foreach (['post_type', 'post_status', 'post_title', 'post_name'] as $f) { if (isset($arr[$f])) { $post->$f = (string) $arr[$f]; } }
+    if (isset($arr['post_parent'])) { $post->post_parent = (int) $arr['post_parent']; }
     if (isset($arr['post_content'])) { $post->post_content = wp_unslash((string) $arr['post_content']); }
     if (!empty($arr['post_date'])) {
         $post->post_date = $arr['post_date'];
@@ -166,7 +256,13 @@ function get_posts($args = []) {
     $type = $args['post_type'] ?? 'post';
     $out = [];
     foreach ($GLOBALS['wp_stub']['posts'] as $id => $p) {
-        if ($p->post_type !== $type) { continue; }
+        if ($type !== 'any' && !in_array($p->post_type, (array) $type, true)) { continue; }
+        // Status wie WordPress: 'any' ohne Papierkorb, Liste wörtlich; ohne Angabe nicht gefiltert
+        if (isset($args['post_status'])) {
+            $st = $args['post_status'];
+            if ($st === 'any' ? $p->post_status === 'trash' : !in_array($p->post_status, (array) $st, true)) { continue; }
+        }
+        if (isset($args['post_parent']) && $p->post_parent !== (int) $args['post_parent']) { continue; }
         $ok = true;
         foreach ((array) ($args['meta_query'] ?? []) as $k => $clause) {
             if ($k === 'relation') { continue; }

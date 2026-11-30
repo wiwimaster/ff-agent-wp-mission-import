@@ -8,7 +8,14 @@
  * - ffami_check_years: aktuelles Jahr differenziell scannen
  * - ffami_check_years_full: vollständiger Jahresscan
  * - ffami_refresh_root_years: Root-Datei / Jahrübersicht aktualisieren
+ * - ffami_poll_window_missions: stündlich Details aller Einsätze der letzten 30 Tage
+ * - ffami_poll_year_missions: täglich Details der übrigen Einsätze des laufenden Jahres, verteilt
  * - ffami_import_single_mission: Einzelimport Worker
+ *
+ * Warum die Detail-Läufe: Ob ein Eintrag der Jahresliste sich ändert, wenn in FF Agent
+ * später Text, Bilder oder ein externer Link am Einsatz geändert werden, ist nicht
+ * belegt. Der Hash-Vergleich im Einzelimport sorgt dafür, dass nur geänderte Einsätze
+ * gespeichert werden.
  */
 class ffami_scheduler {
 
@@ -23,6 +30,12 @@ class ffami_scheduler {
     private const DAILY_INTERVAL        = 86400;  // 1 Tag (Root Refresh)
     private const DAILY_ROOT_HOOK       = 'ffami_refresh_root_years';
     private const OPTION_ROOT_MD5       = 'ffami_root_md5';
+    private const WINDOW_HOOK           = 'ffami_poll_window_missions'; // Stündlich: Details der letzten 30 Tage
+    private const YEAR_HOOK             = 'ffami_poll_year_missions';   // Täglich: Details des laufenden Jahres
+    private const YEAR_CHUNK_HOOK       = 'ffami_poll_year_chunk';      // Teilstück des Tageslaufs
+    private const WINDOW_DAYS           = 30;
+    private const YEAR_CHUNK_SIZE       = 5;      // Einsätze je Teilstück
+    private const YEAR_SPREAD           = 72000;  // Teilstücke über 20 Stunden verteilen
 
     private const OPTION_PENDING = 'ffami_pending_missions'; // array of mission_ids currently geplant aber noch nicht abgeschlossen
     private const OPTION_FAILED  = 'ffami_failed_missions'; // mission_ids mit letztem Importfehler
@@ -32,6 +45,9 @@ class ffami_scheduler {
         add_action(self::RECENT_RECURRING_HOOK, [$this, 'poll_recent_missions']); // alle 10 Minuten letzte 5 Missionen
         add_action(self::FULL_RECURRING_HOOK, [$this, 'check_years_full']); // alle Jahre (optional wöchentlich)
         add_action(self::DAILY_ROOT_HOOK, [$this, 'refresh_root_years']); // täglicher Root-Fetch
+        add_action(self::WINDOW_HOOK, [$this, 'poll_window_missions'], 10, 0);
+        add_action(self::YEAR_HOOK, [$this, 'poll_year_missions'], 10, 0);
+        add_action(self::YEAR_CHUNK_HOOK, [$this, 'poll_year_chunk'], 10, 1);
         add_action(self::IMPORT_HOOK, [$this, 'import_single_mission'], 10, 2);
         add_action('admin_notices', [$this, 'maybe_admin_notice']);
         add_action('plugins_loaded', [$this, 'schedule_recurring'], 20);
@@ -69,6 +85,12 @@ class ffami_scheduler {
         if (!as_has_scheduled_action(self::DAILY_ROOT_HOOK, [], self::GROUP)) {
             as_schedule_recurring_action(time() + 180, self::DAILY_INTERVAL, self::DAILY_ROOT_HOOK, [], self::GROUP);
         }
+        if (!as_has_scheduled_action(self::WINDOW_HOOK, [], self::GROUP)) {
+            as_schedule_recurring_action(time() + 420, self::INTERVAL, self::WINDOW_HOOK, [], self::GROUP);
+        }
+        if (!as_has_scheduled_action(self::YEAR_HOOK, [], self::GROUP)) {
+            as_schedule_recurring_action(time() + 900, self::DAILY_INTERVAL, self::YEAR_HOOK, [], self::GROUP);
+        }
     $this->maybe_migrate_intervals();
     }
 
@@ -80,7 +102,7 @@ class ffami_scheduler {
         if (!$this->has_uid()) { return; }
         // wenn einer der Kern-Hooks fehlt, erneut planen
         $need = false;
-        foreach ([self::RECENT_RECURRING_HOOK,self::RECURRING_HOOK,self::FULL_RECURRING_HOOK,self::DAILY_ROOT_HOOK] as $h) {
+        foreach ([self::RECENT_RECURRING_HOOK,self::RECURRING_HOOK,self::FULL_RECURRING_HOOK,self::DAILY_ROOT_HOOK,self::WINDOW_HOOK,self::YEAR_HOOK] as $h) {
             if (!as_has_scheduled_action($h, [], self::GROUP)) { $need = true; break; }
         }
         if ($need) {
@@ -154,6 +176,110 @@ class ffami_scheduler {
                 $scheduled++;
             }
         }
+    }
+
+    /**
+     * Stündlich: Details aller Einsätze mit Alarm in den letzten 30 Tagen einreihen.
+     * Fängt späte Änderungen in FF Agent (Text, Bilder, externer Link), die in der
+     * Jahresliste nicht sichtbar werden. Unveränderte Einsätze speichert der Einzelimport nicht.
+     */
+    public function poll_window_missions() : int {
+        if (!$this->has_uid()) { return 0; }
+        $now = $this->now();
+        $scheduled = 0;
+        foreach ($this->stored_missions($now - self::WINDOW_DAYS * DAY_IN_SECONDS, $now + DAY_IN_SECONDS) as [$missionId, $missionUrl]) {
+            if ($this->enqueue_import($missionId, $missionUrl)) { $scheduled++; }
+        }
+        return $scheduled;
+    }
+
+    /**
+     * Täglich: Details der übrigen Einsätze des laufenden Jahres prüfen (älter als 30 Tage,
+     * die jüngeren deckt der Stundenlauf ab). Die Abrufe werden in Teilstücken über rund
+     * 20 Stunden verteilt, statt alle auf einmal bei FF Agent zu holen.
+     */
+    public function poll_year_missions() : int {
+        if (!$this->has_uid() || !function_exists('as_schedule_single_action')) { return 0; }
+        $now = $this->now();
+        $yearStart = (new DateTimeImmutable('@' . $now))->setTimezone(wp_timezone())
+            ->setDate((int) wp_date('Y', $now), 1, 1)->setTime(0, 0)->getTimestamp();
+        $until = $now - self::WINDOW_DAYS * DAY_IN_SECONDS - 1;
+        if ($until < $yearStart) { return 0; }
+        $postIds = array_map(fn($m) => $m[2], $this->stored_missions($yearStart, $until));
+        if (!$postIds) { return 0; }
+        $chunks = array_chunk($postIds, self::YEAR_CHUNK_SIZE);
+        $gap = count($chunks) > 1 ? intdiv(self::YEAR_SPREAD, count($chunks) - 1) : 0;
+        $gap = min($gap, 3600);
+        foreach ($chunks as $i => $chunk) {
+            $args = ['post_ids' => array_values($chunk)];
+            if (function_exists('as_has_scheduled_action') && as_has_scheduled_action(self::YEAR_CHUNK_HOOK, $args, self::GROUP)) { continue; }
+            as_schedule_single_action($now + 60 + $i * $gap, self::YEAR_CHUNK_HOOK, $args, self::GROUP);
+        }
+        return count($chunks);
+    }
+
+    /** Teilstück des Tageslaufs: Einzelimporte für die genannten Einsatz-Beiträge einreihen. */
+    public function poll_year_chunk($post_ids) : int {
+        $scheduled = 0;
+        foreach ((array) $post_ids as $postId) {
+            $postId = (int) $postId;
+            $missionId = (string) get_post_meta($postId, 'ffami_mission_id', true);
+            $missionUrl = (string) get_post_meta($postId, 'ffami_mission_url', true);
+            if ($missionId === '' || $missionUrl === '') { continue; }
+            if ($this->enqueue_import($missionId, $missionUrl)) { $scheduled++; }
+        }
+        return $scheduled;
+    }
+
+    /**
+     * Gespeicherte Einsätze mit Alarmzeit im Bereich [from, to], neueste zuerst.
+     * @return array<int, array{0:string,1:string,2:int}> [mission_id, mission_url, post_id]
+     */
+    private function stored_missions(int $from, int $to) : array {
+        $ids = get_posts([
+            'post_type'      => 'mission',
+            'post_status'    => 'any',
+            'posts_per_page' => -1,
+            'fields'         => 'ids',
+            'orderby'        => 'meta_value_num',
+            'meta_key'       => 'ffami_alarm_ts',
+            'order'          => 'DESC',
+            'meta_query'     => [
+                ['key' => 'ffami_alarm_ts', 'value' => [$from, $to], 'compare' => 'BETWEEN', 'type' => 'NUMERIC'],
+            ],
+        ]);
+        $out = [];
+        foreach ($ids as $postId) {
+            $missionId = (string) get_post_meta((int) $postId, 'ffami_mission_id', true);
+            $missionUrl = (string) get_post_meta((int) $postId, 'ffami_mission_url', true);
+            if ($missionId === '' || $missionUrl === '') { continue; }
+            $out[] = [$missionId, $missionUrl, (int) $postId];
+        }
+        return $out;
+    }
+
+    /**
+     * Einzelimport einreihen, sofern nicht schon geplant oder in Arbeit.
+     * Steht ein Einsatz in der Sperre, ohne dass Action Scheduler noch eine wartende oder
+     * laufende Aktion dazu hat (Abbruch durch fatalen Fehler, finally lief nicht), ist die
+     * Sperre verwaist: Sie wird gelöst, sonst käme der Einsatz in keinem Lauf mehr dran.
+     */
+    private function enqueue_import(string $missionId, string $missionUrl) : bool {
+        if (!function_exists('as_enqueue_async_action') || !function_exists('as_has_scheduled_action')) { return false; }
+        $args = ['mission_id' => $missionId, 'mission_url' => $missionUrl];
+        if (as_has_scheduled_action(self::IMPORT_HOOK, $args, self::GROUP)) { return false; }
+        if ($this->is_pending($missionId)) {
+            $this->remove_pending($missionId);
+            $this->log_event('Verwaiste Sperre gelöst', ['mission_id' => $missionId]);
+        }
+        as_enqueue_async_action(self::IMPORT_HOOK, $args, self::GROUP);
+        $this->add_pending($missionId);
+        return true;
+    }
+
+    /** Aktuelle Zeit; in Tests überschreibbar. */
+    protected function now() : int {
+        return time();
     }
 
     /**

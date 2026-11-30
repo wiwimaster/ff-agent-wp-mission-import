@@ -14,6 +14,12 @@ nur Adressen, die mit `http://` oder `https://` beginnen; der Anzeigetext wird a
 Fehlt die Adresse, ist sie leer oder ungültig, werden beide Metas gelöscht. Da der Änderungs-Hash aus dem gesamten
 Widget-JSON entsteht, wird ein neuer oder geänderter Verweis beim nächsten Import übernommen.
 
+Späte Änderungen: Alle 10 Minuten werden die Details der neuesten 5 Einsätze geholt, stündlich die Details aller
+Einsätze mit Alarm in den letzten 30 Tagen und einmal am Tag die der übrigen Einsätze des laufenden Jahres (in
+Teilstücken über rund 20 Stunden verteilt). So kommen Text, Bilder oder ein externer Link, die in FF Agent erst
+Tage oder Wochen später ergänzt werden, auch dann auf die Website, wenn sich der Eintrag in der Jahresliste nicht
+ändert. Gespeichert wird nur, was sich laut Hash geändert hat.
+
 Voraussetzungen: PHP ≥ 8.1, Plugin „Action Scheduler“ (oder WooCommerce).
 
 ## MP-Feuer-Export
